@@ -28,6 +28,7 @@ import {
   computeProgramVolume,
   currentBlockWeek,
   fetchAdaptedSession,
+  loadCoachError,
   loadCoachMeta,
   programSport,
   volumeTarget,
@@ -1001,6 +1002,31 @@ export const SportView: React.FC = () => {
       {/* ============ PROGRAMME ============ */}
       {!activeProgramId && subTab === 'program' && (
         <div className="space-y-4">
+          {/* Programme de secours : le coach IA n'a pas encore généré le programme */}
+          {!coachMeta && programs.length > 0 && (
+            <section className="rounded-2xl border border-amber-300/30 bg-amber-300/[0.06] p-4 space-y-2.5">
+              <p className="text-sm font-semibold text-amber-200">Programme de secours</p>
+              <p className="text-xs text-[#d4d4d4] leading-relaxed">
+                Ce programme standard ne tient pas compte de tes sports, de ta durée de séance ni de tes douleurs.
+                Lance le coach IA pour obtenir ton vrai programme personnalisé.
+              </p>
+              {user && loadCoachError(user.uid) && (
+                <p className="text-[11px] text-[#a1a1a1]">Dernière erreur : {loadCoachError(user.uid)}</p>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setRegenError(null);
+                  setShowRegenModal(true);
+                }}
+                className="min-h-[40px] px-4 rounded-xl bg-white text-black text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Créer mon programme avec le coach IA
+              </button>
+            </section>
+          )}
+
           {/* Carte coach */}
           <section className="glass rounded-2xl p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">

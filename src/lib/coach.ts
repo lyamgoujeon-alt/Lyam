@@ -218,7 +218,28 @@ export function loadCoachMeta(uid: string): CoachPlanMeta | null {
   }
 }
 
+const errorKey = (uid: string) => `lifetracker_coach_error_${uid}`;
+
+/** Dernière erreur du coach (programme de secours affiché à la place). */
+export function loadCoachError(uid: string): string | null {
+  try {
+    return localStorage.getItem(errorKey(uid));
+  } catch {
+    return null;
+  }
+}
+
+export function saveCoachError(uid: string, message: string | null) {
+  try {
+    if (message) localStorage.setItem(errorKey(uid), message.slice(0, 300));
+    else localStorage.removeItem(errorKey(uid));
+  } catch {
+    // stockage indisponible : ignoré
+  }
+}
+
 export function saveCoachMeta(uid: string, meta: CoachPlanMeta) {
+  saveCoachError(uid, null);
   try {
     localStorage.setItem(metaKey(uid), JSON.stringify(meta));
   } catch {
