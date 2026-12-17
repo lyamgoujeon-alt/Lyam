@@ -124,11 +124,11 @@ export const SportsEditor: React.FC<{
                 className="w-full flex items-center justify-between gap-3 text-left"
               >
                 <span className="min-w-0">
-                  <span className="text-xs font-medium text-white block">Suivi par le coach IA</span>
+                  <span className="text-xs font-medium text-white block">Assistance du coach IA</span>
                   <span className="text-[11px] text-[#878787] block">
                     {sport.tracked
-                      ? 'Le coach programme tes séances et ta progression'
-                      : 'Pratiqué ailleurs : pris en compte pour la fatigue uniquement'}
+                      ? 'Activée : le coach programme tes séances et ta progression'
+                      : 'Désactivée : tu gères ce sport toi-même (club, cours…), le coach tient juste compte de la fatigue'}
                   </span>
                 </span>
                 <span

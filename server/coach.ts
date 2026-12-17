@@ -336,6 +336,17 @@ export interface CoachProfile {
     level?: string;
     goal?: string;
   }>;
+  /** 0 = lundi … 6 = dimanche ; vide = tous les jours possibles */
+  trainingDays?: number[];
+}
+
+const WEEK_DAYS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
+
+function allowedDays(p: CoachProfile): string[] {
+  const days = (Array.isArray(p.trainingDays) ? p.trainingDays : [])
+    .map(Number)
+    .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+  return Array.from(new Set(days)).sort().map((d) => WEEK_DAYS[d]);
 }
 
 export interface RecentWorkout {
@@ -373,6 +384,7 @@ function describeProfile(p: CoachProfile): string {
     `- Matériel disponible : ${str(p.equipment, 240, 'Salle complète')}`,
     `- Limitations / douleurs : ${str(p.limitations, 240, 'aucune')}`,
     `- Sports pratiqués :\n${describeSports(p)}`,
+    `- Jours d'entraînement disponibles : ${allowedDays(p).join(', ') || 'tous les jours'}`,
   ].join('\n');
 }
 
@@ -382,7 +394,7 @@ function describeSports(p: CoachProfile): string {
   return list
     .map(
       (s) =>
-        `  · ${str(s.name, 40, 'Sport')} [id: ${str(s.id, 40, 'custom')}] — ${s.tracked ? 'SUIVI par le coach' : 'non suivi (pratiqué ailleurs, à prendre en compte pour la fatigue)'}, ` +
+        `  · ${str(s.name, 40, 'Sport')} [id: ${str(s.id, 40, 'custom')}] — ${s.tracked ? 'SUIVI par le coach (tu programmes ses séances)' : 'SANS ASSISTANCE : l’athlète gère ce sport lui-même, ne crée AUCUNE séance pour lui, tiens compte seulement de sa fatigue'}, ` +
         `${clampInt(s.sessionsPerWeek, 1, 7, 1)} fois/semaine, niveau ${LEVEL_FR[String(s.level)] || LEVEL_FR.intermediate}` +
         (s.goal ? `, objectif : "${str(s.goal, 160)}"` : '')
     )
@@ -514,6 +526,7 @@ ${describeHistory(input.recentWorkouts || [])}
 
 À produire :
 - EXACTEMENT ${sessionsPerWeek} séances différentes, réparties entre les sports SUIVIS selon leur fréquence (champ "sport" = id du sport), avec des jours espacés intelligemment autour des sports non suivis.
+- Jours : ${allowedDays(profile).length > 0 ? `"dayLabel" doit être UNIQUEMENT parmi : ${allowedDays(profile).join(', ')}. S'il y a plus de séances que de jours, mets deux séances compatibles le même jour (ex : course facile le matin + renforcement le soir) en l'indiquant dans le nom.` : 'choisis les jours (Lundi à Dimanche) en gardant au moins un jour de repos.'}
 - Pour chaque exercice : mode de notation, muscles principaux, séries, cible, intensité de la semaine 1, repos, charge de départ, tempo, consigne, règle de progression et 2 alternatives.
 - Respecte l'objectif précis donné pour chaque sport (ex : figure visée, course visée).
 - Vérifie avant de répondre que le volume de musculation par muscle respecte les fourchettes du niveau (en comptant le travail des autres sports) et que chaque séance tient dans la durée demandée.`;
@@ -626,6 +639,23 @@ export function auditProgram(
     const wanted = clampInt(sp.sessionsPerWeek, 1, 7, 1);
     if (tracked.length > 1 && count === 0) {
       problems.push(`Le sport suivi "${str(sp.name, 40)}" (id ${id}) n'a aucune séance ; il en faut ${wanted}.`);
+    }
+  }
+  const untrackedIds = sports.filter((s) => !s.tracked).map((s) => str(s.id, 40));
+  const forbidden = sessions.filter((s) => untrackedIds.includes(s.sport));
+  if (forbidden.length > 0) {
+    problems.push(
+      `Séances créées pour des sports SANS ASSISTANCE (${forbidden.map((s) => s.name).join(', ')}) : supprime-les et répartis ces séances sur les sports suivis.`
+    );
+  }
+
+  const days = allowedDays(profile);
+  if (days.length > 0) {
+    const wrong = sessions.filter((s) => !days.includes(s.dayLabel));
+    if (wrong.length > 0) {
+      problems.push(
+        `Séances placées hors des jours disponibles (${wrong.map((s) => `${s.name} : ${s.dayLabel}`).join(', ')}). Jours autorisés : ${days.join(', ')}.`
+      );
     }
   }
 

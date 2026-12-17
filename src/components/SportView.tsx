@@ -11,6 +11,7 @@ import {
   EyeOff,
   Info,
   Layers,
+  Pencil,
   Loader2,
   Plus,
   RefreshCw,
@@ -30,6 +31,8 @@ import {
   fetchAdaptedSession,
   loadCoachError,
   loadCoachMeta,
+  loadProgramMode,
+  saveProgramMode,
   programSport,
   volumeTarget,
   workoutsThisWeek,
@@ -39,7 +42,9 @@ import {
 } from '../lib/coach';
 import { MuscleDiagram, getExerciseMuscleInfo } from './MuscleDiagram';
 import { SportsEditor } from './SportsEditor';
-import { sportEmoji, sportLabel } from '../lib/sports';
+import { DaysPicker } from './DaysPicker';
+import { ProgramEditor, type ProgramEditorValue } from './ProgramEditor';
+import { WEEK_DAYS, sportEmoji, sportLabel } from '../lib/sports';
 import type {
   ExerciseMode,
   PrimaryGoal,
@@ -154,7 +159,10 @@ export const SportView: React.FC = () => {
     setShowOnboardingOverride,
     regenerateProgramWithCoach,
     saveSports,
+    saveTrainingDays,
     addProgram,
+    updateProgram,
+    clearPrograms,
     deleteProgram,
     saveWorkoutSession,
     deleteWorkoutSession,
@@ -183,6 +191,11 @@ export const SportView: React.FC = () => {
   // Régénération par le coach
   const [showRegenModal, setShowRegenModal] = useState(false);
   const [regenFocus, setRegenFocus] = useState('');
+  const [regenDays, setRegenDays] = useState<number[]>([]);
+  useEffect(() => {
+    if (showRegenModal) setRegenDays(profile?.trainingDays || []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showRegenModal]);
   const [regenerating, setRegenerating] = useState(false);
   const [regenError, setRegenError] = useState<string | null>(null);
 
@@ -201,15 +214,29 @@ export const SportView: React.FC = () => {
   const [sportsSaving, setSportsSaving] = useState(false);
 
   // Création manuelle
-  const [showProgramModal, setShowProgramModal] = useState(false);
-  const [progName, setProgName] = useState('');
-  const [progSubtitle, setProgSubtitle] = useState('');
-  const [progDayLabel, setProgDayLabel] = useState('Lundi');
-  const [progExercisesText, setProgExercisesText] = useState('');
+  // undefined = fermé, null = nouvelle séance, programme = modification
+  const [editingProgram, setEditingProgram] = useState<WorkoutProgram | null | undefined>(undefined);
+  const programMode = user ? loadProgramMode(user.uid) : null;
 
   const [expandedWorkoutId, setExpandedWorkoutId] = useState<string | null>(null);
 
   const blockWeek = useMemo(() => currentBlockWeek(programs), [programs]);
+  const sortedPrograms = useMemo(() => {
+    const idx = (label: string) => {
+      const i = WEEK_DAYS.indexOf(label);
+      return i === -1 ? 7 : i;
+    };
+    return [...programs].sort((a, b) => idx(a.dayLabel) - idx(b.dayLabel) || a.order - b.order);
+  }, [programs]);
+
+  const changeProgramDay = async (program: WorkoutProgram, dayLabel: string) => {
+    await updateProgram(program.id, {
+      name: program.name,
+      subtitle: program.subtitle,
+      dayLabel,
+      exercises: program.exercises,
+    });
+  };
   const isDeload = blockWeek === BLOCK_WEEKS;
   const doneThisWeek = useMemo(
     () => new Set(workoutsThisWeek(workouts).map((w) => w.programId)),
@@ -559,7 +586,8 @@ export const SportView: React.FC = () => {
     setRegenerating(true);
     setRegenError(null);
     try {
-      const meta = await regenerateProgramWithCoach(regenFocus);
+      await saveTrainingDays(regenDays);
+      const meta = await regenerateProgramWithCoach(regenFocus, regenDays);
       if (meta) {
         setCoachMeta(meta);
         setShowRationale(true);
@@ -612,32 +640,20 @@ export const SportView: React.FC = () => {
 
   /* ---------------- Création manuelle ---------------- */
 
-  const handleCreateProgram = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!progName.trim()) return;
-    const exercises: ProgramExercise[] = progExercisesText
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean)
-      .slice(0, 20)
-      .map((line, idx) => {
-        const info = getExerciseMuscleInfo(line);
-        return {
-          id: createId(`ex_${idx}`),
-          name: line.slice(0, 80),
-          targetSets: 3,
-          targetReps: '8-12',
-          defaultWeightKg: 20,
-          restSeconds: 90,
-          muscleGroups: info.primaryLabels,
-          muscles: info.primary,
-        };
-      });
-    await addProgram(progName, progSubtitle || 'Séance personnalisée', progDayLabel, exercises);
-    setProgName('');
-    setProgSubtitle('');
-    setProgExercisesText('');
-    setShowProgramModal(false);
+  const handleSaveProgram = async (value: ProgramEditorValue) => {
+    if (editingProgram) {
+      await updateProgram(editingProgram.id, value);
+    } else {
+      await addProgram(value.name, value.subtitle, value.dayLabel, value.exercises);
+    }
+    if (user) saveProgramMode(user.uid, 'manual');
+  };
+
+  const handleClearPrograms = async () => {
+    if (!window.confirm('Supprimer toutes les séances du programme pour repartir de zéro ?')) return;
+    await clearPrograms();
+    if (user) saveProgramMode(user.uid, 'manual');
+    setCoachMeta(null);
   };
 
   /* ================================================================ */
@@ -1003,7 +1019,7 @@ export const SportView: React.FC = () => {
       {!activeProgramId && subTab === 'program' && (
         <div className="space-y-4">
           {/* Programme de secours : le coach IA n'a pas encore généré le programme */}
-          {!coachMeta && programs.length > 0 && (
+          {!coachMeta && programs.length > 0 && programMode !== 'manual' && (
             <section className="rounded-2xl border border-amber-300/30 bg-amber-300/[0.06] p-4 space-y-2.5">
               <p className="text-sm font-semibold text-amber-200">Programme de secours</p>
               <p className="text-xs text-[#d4d4d4] leading-relaxed">
@@ -1036,7 +1052,12 @@ export const SportView: React.FC = () => {
                   <span>Coach IA · {profile ? GOAL_LABEL[profile.primaryGoal] : ''}</span>
                 </div>
                 <h2 className="font-display text-xl font-bold text-white">
-                  {coachMeta?.splitName || (programs.length > 0 ? `${programs.length} séances / semaine` : 'Aucun programme')}
+                  {coachMeta?.splitName ||
+                    (programs.length > 0
+                      ? programMode === 'manual'
+                        ? 'Mon programme'
+                        : `${programs.length} séances / semaine`
+                      : 'Aucun programme')}
                 </h2>
                 {profile && (
                   <p className="text-xs text-[#a1a1a1]">
@@ -1054,10 +1075,10 @@ export const SportView: React.FC = () => {
                             ? 'bg-white/[0.08] border-white/15 text-white'
                             : 'border-white/[0.07] text-[#878787]'
                         }`}
-                        title={sp.tracked ? 'Suivi par le coach' : 'Pris en compte pour la fatigue'}
+                        title={sp.tracked ? 'Assisté par le coach IA' : 'Sans assistance : géré par toi'}
                       >
                         {sportEmoji(sp.id)} {sp.name}
-                        {sp.tracked ? ` · ${sp.sessionsPerWeek}×` : ' · non suivi'}
+                        {sp.tracked ? ` · ${sp.sessionsPerWeek}×` : ' · sans assistance'}
                       </span>
                     ))}
                   </div>
@@ -1127,7 +1148,7 @@ export const SportView: React.FC = () => {
                 className="col-span-2 min-h-[42px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-semibold text-white hover:border-white/30 flex items-center justify-center gap-1.5"
               >
                 <Layers className="w-3.5 h-3.5" />
-                Mes sports {sports.length > 0 ? `(${sports.filter((x) => x.tracked).length} suivis / ${sports.length})` : ''}
+                Mes sports & assistance {sports.length > 0 ? `(${sports.filter((x) => x.tracked).length} assistés / ${sports.length})` : ''}
               </button>
               <button
                 type="button"
@@ -1203,7 +1224,7 @@ export const SportView: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setShowProgramModal(true)}
+                onClick={() => setEditingProgram(null)}
                 aria-label="Créer une séance"
                 className="min-h-[36px] min-w-[36px] rounded-xl border border-white/10 bg-white/[0.04] text-white hover:border-white/30 flex items-center justify-center"
               >
@@ -1216,12 +1237,33 @@ export const SportView: React.FC = () => {
             <div className="glass rounded-2xl p-8 text-center space-y-2">
               <Dumbbell className="w-6 h-6 text-[#555] mx-auto" />
               <p className="text-sm text-white font-medium">Pas encore de programme</p>
-              <p className="text-xs text-[#878787]">Clique sur « Créer mon programme » : le coach IA construit ton bloc.</p>
+              <p className="text-xs text-[#878787]">
+                Crée tes séances toi-même, ou laisse le coach IA construire ton bloc.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2 justify-center pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingProgram(null)}
+                  className="min-h-[42px] px-4 rounded-xl bg-white text-black text-xs font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Créer ma séance
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRegenError(null);
+                    setShowRegenModal(true);
+                  }}
+                  className="min-h-[42px] px-4 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-semibold text-white flex items-center justify-center gap-1.5"
+                >
+                  <Sparkles className="w-3.5 h-3.5" /> Avec le coach IA
+                </button>
+              </div>
             </div>
           )}
 
           <div className="space-y-3">
-            {programs.map((program) => {
+            {sortedPrograms.map((program) => {
               const open = expandedProgramId === program.id;
               const done = doneThisWeek.has(program.id);
               const totalSets = program.exercises.reduce((a, e) => a + e.targetSets, 0);
@@ -1322,14 +1364,39 @@ export const SportView: React.FC = () => {
                           );
                         })}
                       </div>
+                      <label className="flex items-center justify-between gap-3 text-xs">
+                        <span className="text-[#878787]">Jour de la séance</span>
+                        <select
+                          value={WEEK_DAYS.includes(program.dayLabel) ? program.dayLabel : ''}
+                          onChange={(e) => changeProgramDay(program, e.target.value)}
+                          className="h-9 px-2 rounded-lg bg-black/40 border border-white/10 text-xs text-white focus:outline-none"
+                        >
+                          {!WEEK_DAYS.includes(program.dayLabel) && <option value="">{program.dayLabel || 'Libre'}</option>}
+                          {WEEK_DAYS.map((d) => (
+                            <option key={d} value={d}>
+                              {d}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => deleteProgram(program.id)}
+                          onClick={() => {
+                            if (window.confirm(`Supprimer la séance « ${program.name} » ?`)) deleteProgram(program.id);
+                          }}
                           aria-label={`Supprimer ${program.name}`}
                           className="min-h-[44px] min-w-[44px] rounded-xl border border-white/10 text-[#878787] hover:text-white flex items-center justify-center"
                         >
                           <Trash2 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingProgram(program)}
+                          aria-label={`Modifier ${program.name}`}
+                          className="min-h-[44px] min-w-[44px] rounded-xl border border-white/10 text-[#878787] hover:text-white flex items-center justify-center"
+                        >
+                          <Pencil className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
@@ -1353,6 +1420,15 @@ export const SportView: React.FC = () => {
               );
             })}
           </div>
+          {programs.length > 0 && (
+            <button
+              type="button"
+              onClick={handleClearPrograms}
+              className="w-full min-h-[40px] text-xs text-[#878787] hover:text-white"
+            >
+              Tout supprimer et repartir de zéro
+            </button>
+          )}
         </div>
       )}
 
@@ -1652,6 +1728,15 @@ export const SportView: React.FC = () => {
               de ton matériel et de tes {workouts.length} séance(s) enregistrées. Ton programme actuel sera remplacé.
             </p>
 
+            <div className="space-y-1.5">
+              <span className="text-xs text-[#878787]">Tes jours d’entraînement</span>
+              <DaysPicker
+                value={regenDays}
+                onChange={setRegenDays}
+                sessionsPerWeek={profile?.sessionsPerWeek}
+              />
+            </div>
+
             <label className="block space-y-1.5">
               <span className="text-xs text-[#878787]">Une demande particulière ? (optionnel)</span>
               <textarea
@@ -1703,8 +1788,8 @@ export const SportView: React.FC = () => {
               <div>
                 <h3 className="font-display text-lg font-semibold text-white">Mes sports</h3>
                 <p className="text-xs text-[#878787] mt-0.5">
-                  Ajoute tous tes sports. Active « Suivi » pour ceux où tu veux un programme et une progression ; les
-                  autres servent à gérer ta fatigue.
+                  Ajoute tous tes sports. Active « Assistance du coach IA » pour ceux où tu veux un programme et une
+                  progression ; désactive-la pour ceux que tu gères toi-même.
                 </p>
               </div>
               <button
@@ -1740,78 +1825,14 @@ export const SportView: React.FC = () => {
         </div>
       )}
 
-      {/* ============ MODALE : SÉANCE MANUELLE ============ */}
-      {showProgramModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4"
-          onClick={() => setShowProgramModal(false)}
-        >
-          <form
-            onSubmit={handleCreateProgram}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl glass-strong p-6 space-y-4 animate-fade-up"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-semibold text-white">Nouvelle séance</h3>
-              <button
-                type="button"
-                onClick={() => setShowProgramModal(false)}
-                aria-label="Fermer"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center text-[#878787] hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="grid grid-cols-3 gap-2.5">
-              <label className="col-span-2 space-y-1.5">
-                <span className="text-xs text-[#878787]">Nom</span>
-                <input
-                  type="text"
-                  value={progName}
-                  onChange={(e) => setProgName(e.target.value)}
-                  placeholder="Ex : Bras & épaules"
-                  maxLength={80}
-                  required
-                  className={inputCls}
-                />
-              </label>
-              <label className="space-y-1.5">
-                <span className="text-xs text-[#878787]">Jour</span>
-                <input
-                  type="text"
-                  value={progDayLabel}
-                  onChange={(e) => setProgDayLabel(e.target.value)}
-                  maxLength={40}
-                  className={inputCls}
-                />
-              </label>
-            </div>
-            <label className="block space-y-1.5">
-              <span className="text-xs text-[#878787]">Description</span>
-              <input
-                type="text"
-                value={progSubtitle}
-                onChange={(e) => setProgSubtitle(e.target.value)}
-                placeholder="Ex : Biceps · Triceps · Épaules"
-                maxLength={120}
-                className={inputCls}
-              />
-            </label>
-            <label className="block space-y-1.5">
-              <span className="text-xs text-[#878787]">Exercices (un par ligne)</span>
-              <textarea
-                rows={4}
-                value={progExercisesText}
-                onChange={(e) => setProgExercisesText(e.target.value)}
-                placeholder={'Développé militaire haltères\nCurl incliné\nExtension triceps poulie'}
-                className="w-full p-3 rounded-xl bg-black/40 border border-white/10 text-sm text-white placeholder-[#878787] focus:outline-none focus:border-white/40"
-              />
-            </label>
-            <button type="submit" className="w-full min-h-[46px] rounded-xl bg-white text-black text-sm font-semibold">
-              Créer la séance
-            </button>
-          </form>
-        </div>
+      {/* ============ ÉDITEUR DE SÉANCE ============ */}
+      {editingProgram !== undefined && (
+        <ProgramEditor
+          program={editingProgram}
+          sports={sports}
+          onSave={handleSaveProgram}
+          onClose={() => setEditingProgram(undefined)}
+        />
       )}
     </div>
   );

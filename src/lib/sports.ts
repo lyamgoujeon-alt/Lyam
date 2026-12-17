@@ -43,6 +43,31 @@ export function trackedSessionsPerWeek(sports: SportEntry[] | undefined, fallbac
 }
 
 const localKey = (uid: string) => `lifetracker_sports_${uid}`;
+const daysKey = (uid: string) => `lifetracker_training_days_${uid}`;
+
+export const WEEK_DAYS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
+
+export function sanitizeTrainingDays(days: unknown): number[] {
+  if (!Array.isArray(days)) return [];
+  return Array.from(new Set(days.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))).sort();
+}
+
+export function loadLocalTrainingDays(uid: string): number[] | null {
+  try {
+    const raw = localStorage.getItem(daysKey(uid));
+    return raw ? sanitizeTrainingDays(JSON.parse(raw)) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLocalTrainingDays(uid: string, days: number[]) {
+  try {
+    localStorage.setItem(daysKey(uid), JSON.stringify(days));
+  } catch {
+    // stockage indisponible : ignoré
+  }
+}
 
 export function loadLocalSports(uid: string): SportEntry[] | null {
   try {

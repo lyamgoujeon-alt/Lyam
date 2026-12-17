@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Loader2 } from 'lucide-react';
 import { SportsEditor } from './SportsEditor';
+import { DaysPicker } from './DaysPicker';
 import { trackedSessionsPerWeek } from '../lib/sports';
 import { useLifeTrader } from '../context/LifeTraderContext';
 import { computePersonalizedTargets } from '../lib/programGenerator';
@@ -76,7 +77,11 @@ function parseInitialEquipment(raw?: string): {
 const TOTAL_STEPS = 4;
 
 export const OnboardingView: React.FC = () => {
-  const { profile, completeOnboarding, setShowOnboardingOverride } = useLifeTrader();
+  const { profile, programs, completeOnboarding, setShowOnboardingOverride } = useLifeTrader();
+  const hasProgram = programs.length > 0;
+  const [programMode, setProgramMode] = useState<'ai' | 'manual' | 'keep'>(
+    profile?.onboardingCompleted && programs.length > 0 ? 'keep' : 'ai'
+  );
 
   const initialEq = useMemo(() => parseInitialEquipment(profile?.equipment), [profile?.equipment]);
 
@@ -103,6 +108,7 @@ export const OnboardingView: React.FC = () => {
           },
         ]
   );
+  const [trainingDays, setTrainingDays] = useState<number[]>(profile?.trainingDays || []);
   const hasTrackedSports = sports.some((s) => s.tracked);
   const effectiveSessions = trackedSessionsPerWeek(sports, sessionsPerWeek);
 
@@ -207,7 +213,8 @@ export const OnboardingView: React.FC = () => {
         equipment: resolvedEquipment,
         limitations: combinedLimitations,
         sports,
-      });
+        trainingDays,
+      }, programMode);
     } finally {
       setSubmitting(false);
     }
@@ -382,9 +389,9 @@ export const OnboardingView: React.FC = () => {
               <div className="space-y-1.5">
                 <h1 className="font-display text-3xl font-bold tracking-tight text-white">Tes sports</h1>
                 <p className="text-sm text-[#878787]">
-                  Sélectionne tout ce que tu pratiques. Active « Suivi » sur les sports pour lesquels tu veux un
-                  programme et une progression : musculation, calisthenics, course, danse… Les autres sont pris en
-                  compte pour doser la fatigue.
+                  Sélectionne tout ce que tu pratiques. Pour chaque sport, choisis si tu veux l’assistance du coach IA
+                  (programme et progression) ou si tu le gères toi-même : dans ce cas, le coach n’y touche pas et en
+                  tient seulement compte pour doser ta fatigue.
                 </p>
               </div>
               <SportsEditor value={sports} onChange={setSports} defaultLevel={level} />
@@ -436,6 +443,11 @@ export const OnboardingView: React.FC = () => {
                   </div>
                 </div>
                 )}
+
+                <div className="space-y-2">
+                  <span className="text-xs text-[#878787] block">Jours où tu peux t’entraîner</span>
+                  <DaysPicker value={trainingDays} onChange={setTrainingDays} sessionsPerWeek={effectiveSessions} />
+                </div>
 
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs">
@@ -563,6 +575,55 @@ export const OnboardingView: React.FC = () => {
                   />
                 </div>
 
+                {/* Choix du programme */}
+                <div className="space-y-2 pt-3 border-t border-white/[0.07]">
+                  <span className="text-xs text-[#878787] block">Ton programme d’entraînement</span>
+                  {(
+                    [
+                      {
+                        id: 'ai' as const,
+                        title: 'Le coach IA le crée pour moi',
+                        desc: 'Programme adapté à tes sports, ton matériel et tes douleurs.',
+                      },
+                      {
+                        id: 'manual' as const,
+                        title: 'Je crée mon propre programme',
+                        desc: 'Tu saisis toi-même tes séances et tes exercices, sans IA.',
+                      },
+                      ...(hasProgram
+                        ? [
+                            {
+                              id: 'keep' as const,
+                              title: 'Garder mon programme actuel',
+                              desc: 'Met à jour ton profil sans toucher à tes séances.',
+                            },
+                          ]
+                        : []),
+                    ]
+                  ).map((opt) => {
+                    const active = programMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setProgramMode(opt.id)}
+                        className={`w-full p-3.5 rounded-xl border text-left transition-colors flex items-start justify-between gap-3 ${
+                          active ? 'bg-white text-black border-white' : 'bg-white/[0.04] text-white border-white/10'
+                        }`}
+                      >
+                        <span>
+                          <span className="text-sm font-semibold block">{opt.title}</span>
+                          <span className={`text-[11px] ${active ? 'text-black/70' : 'text-[#878787]'}`}>{opt.desc}</span>
+                        </span>
+                        {active && <Check className="w-4 h-4 shrink-0 mt-0.5" />}
+                      </button>
+                    );
+                  })}
+                  {hasProgram && programMode !== 'keep' && (
+                    <p className="text-[11px] text-amber-200/80">Ton programme actuel sera remplacé.</p>
+                  )}
+                </div>
+
                 {/* Target Preview */}
                 <div className="pt-3 border-t border-white/[0.07] flex items-center justify-between text-xs gap-2">
                   <span className="text-[#878787] shrink-0">Plan calculé</span>
@@ -610,11 +671,13 @@ export const OnboardingView: React.FC = () => {
               {submitting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Le coach prépare ton programme…</span>
+                  <span>{programMode === 'ai' ? 'Le coach prépare ton programme…' : 'Enregistrement…'}</span>
                 </>
               ) : (
                 <>
-                  <span>Générer mon programme</span>
+                  <span>
+                    {programMode === 'ai' ? 'Générer mon programme' : programMode === 'manual' ? 'Créer mes séances' : 'Enregistrer'}
+                  </span>
                   <Check className="w-4 h-4" />
                 </>
               )}

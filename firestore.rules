@@ -72,7 +72,7 @@ service cloud.firestore {
         'level', 'primaryGoal', 'sessionsPerWeek', 'sessionDurationMin',
         'equipment', 'limitations',
         'calorieTarget', 'proteinTarget', 'carbsTarget', 'fatTarget',
-        'waterTargetMl', 'sleepTargetHours', 'reminders', 'sports', 'createdAt', 'updatedAt'
+        'waterTargetMl', 'sleepTargetHours', 'reminders', 'sports', 'trainingDays', 'createdAt', 'updatedAt'
       ]) &&
       data.uid == userId &&
       data.uid == request.auth.uid &&
@@ -97,6 +97,7 @@ service cloud.firestore {
       data.sleepTargetHours is number && data.sleepTargetHours >= 3 && data.sleepTargetHours <= 16 &&
       isValidReminders(data.reminders) &&
       (!('sports' in data) || (data.sports is list && data.sports.size() <= 12)) &&
+      (!('trainingDays' in data) || (data.trainingDays is list && data.trainingDays.size() <= 7)) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -314,7 +315,7 @@ service cloud.firestore {
           'level', 'primaryGoal', 'sessionsPerWeek', 'sessionDurationMin',
           'equipment', 'limitations',
           'calorieTarget', 'proteinTarget', 'carbsTarget', 'fatTarget',
-          'waterTargetMl', 'sleepTargetHours', 'reminders', 'sports', 'updatedAt'
+          'waterTargetMl', 'sleepTargetHours', 'reminders', 'sports', 'trainingDays', 'updatedAt'
         ]);
       allow delete: if isVerified() && isOwner(userId) && isValidId(userId);
 

@@ -14,6 +14,7 @@ export interface OnboardingInput {
   equipment: string;
   limitations: string;
   sports?: SportEntry[];
+  trainingDays?: number[];
 }
 
 export interface GeneratedTargets {
