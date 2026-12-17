@@ -1,11 +1,20 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
+  EmailAuthProvider,
   User,
+  createUserWithEmailAndPassword,
   deleteUser,
   onAuthStateChanged,
+  reauthenticateWithCredential,
   reauthenticateWithPopup,
+  reload,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut as firebaseSignOut,
+  updateProfile,
 } from 'firebase/auth';
 import {
   collection,
@@ -78,6 +87,14 @@ interface LifeTraderContextValue {
   goals: Goal[];
   tasks: Task[];
   signInWithGoogle: () => Promise<void>;
+  /** Compte e-mail créé mais pas encore vérifié (l'app reste bloquée tant que l'e-mail n'est pas confirmé). */
+  pendingVerificationEmail: string | null;
+  signUpWithEmail: (firstName: string, email: string, password: string) => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
+  checkEmailVerified: () => Promise<boolean>;
+  clearAuthError: () => void;
   signOut: () => Promise<void>;
   completeOnboarding: (input: OnboardingInput) => Promise<void>;
   regenerateProgramWithCoach: (focusNote?: string) => Promise<CoachPlanMeta | null>;
@@ -178,11 +195,38 @@ function timestampMillis(value: unknown): number {
   return Date.now();
 }
 
+function authErrorCode(err: unknown): string {
+  return err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
+}
+
+const AUTH_ERRORS: Record<string, string> = {
+  'auth/email-already-in-use': 'Un compte existe déjà avec cet e-mail. Connecte-toi (ou utilise Google si tu l’as créé avec).',
+  'auth/invalid-email': 'Adresse e-mail invalide.',
+  'auth/weak-password': 'Mot de passe trop faible : 8 caractères minimum.',
+  'auth/password-does-not-meet-requirements': 'Mot de passe trop faible : 8 caractères minimum.',
+  'auth/invalid-credential': 'E-mail ou mot de passe incorrect.',
+  'auth/wrong-password': 'E-mail ou mot de passe incorrect.',
+  'auth/user-not-found': 'Aucun compte avec cet e-mail.',
+  'auth/user-disabled': 'Ce compte a été désactivé.',
+  'auth/too-many-requests': 'Trop de tentatives. Patiente quelques minutes avant de réessayer.',
+  'auth/network-request-failed': 'Connexion impossible. Vérifie ta connexion internet.',
+  'auth/operation-not-allowed': 'Ce mode de connexion n’est pas activé pour le moment.',
+  'auth/unauthorized-domain': 'Ce site n’est pas encore autorisé pour la connexion (domaine à ajouter dans Firebase).',
+  'auth/popup-blocked': 'La fenêtre de connexion a été bloquée par le navigateur.',
+};
+
+function authErrorMessage(err: unknown): string {
+  const code = authErrorCode(err);
+  if (AUTH_ERRORS[code]) return AUTH_ERRORS[code];
+  return err instanceof Error ? err.message : 'Erreur de connexion.';
+}
+
 export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [dataReady, setDataReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [pendingUser, setPendingUser] = useState<User | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
   const [selectedDate, setSelectedDate] = useState<string>(() => toDateKey());
   const [pendingProgramToStart, setPendingProgramToStart] = useState<WorkoutProgram | null>(null);
@@ -241,8 +285,18 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
-      setUser(nextUser);
       setAuthError(null);
+      // Les règles Firestore exigent un e-mail vérifié : un compte e-mail non confirmé
+      // reste sur l'écran de vérification, sans charger de données.
+      if (nextUser && !nextUser.emailVerified) {
+        setPendingUser(nextUser);
+        setUser(null);
+        setDataReady(false);
+        setAuthLoading(false);
+        return;
+      }
+      setPendingUser(null);
+      setUser(nextUser);
       if (!nextUser) {
         setProfile(null);
         setPrograms([]);
@@ -448,11 +502,92 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Connexion annulée');
+      const code = authErrorCode(err);
+      // Navigateurs intégrés (Instagram, TikTok…) ou pop-up bloquée : on passe par une redirection.
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr) {
+          setAuthError(authErrorMessage(redirectErr));
+          return;
+        }
+      }
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
+      setAuthError(authErrorMessage(err));
     }
   };
 
+  const signUpWithEmail = async (firstName: string, email: string, password: string) => {
+    setAuthError(null);
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      const name = firstName.trim().slice(0, 60);
+      if (name) await updateProfile(cred.user, { displayName: name });
+      auth.languageCode = 'fr';
+      await sendEmailVerification(cred.user);
+    } catch (err) {
+      setAuthError(authErrorMessage(err));
+      throw err;
+    }
+  };
+
+  const signInWithEmail = async (email: string, password: string) => {
+    setAuthError(null);
+    try {
+      await signInWithEmailAndPassword(auth, email.trim(), password);
+    } catch (err) {
+      setAuthError(authErrorMessage(err));
+      throw err;
+    }
+  };
+
+  const resetPassword = async (email: string) => {
+    setAuthError(null);
+    try {
+      auth.languageCode = 'fr';
+      await sendPasswordResetEmail(auth, email.trim());
+    } catch (err) {
+      setAuthError(authErrorMessage(err));
+      throw err;
+    }
+  };
+
+  const resendVerificationEmail = async () => {
+    if (!pendingUser) return;
+    setAuthError(null);
+    try {
+      auth.languageCode = 'fr';
+      await sendEmailVerification(pendingUser);
+    } catch (err) {
+      setAuthError(authErrorMessage(err));
+      throw err;
+    }
+  };
+
+  /** Recharge le compte ; si l'e-mail est confirmé, ouvre l'app. */
+  const checkEmailVerified = async () => {
+    if (!pendingUser) return false;
+    setAuthError(null);
+    await reload(pendingUser);
+    if (!pendingUser.emailVerified) return false;
+    await pendingUser.getIdToken(true); // nouveau jeton avec email_verified = true
+    const verified = pendingUser;
+    setAuthLoading(true);
+    setPendingUser(null);
+    setUser(verified);
+    try {
+      await ensureUserBootstrapped(verified);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Erreur d’initialisation');
+    } finally {
+      setAuthLoading(false);
+    }
+    return true;
+  };
+
   const signOut = async () => {
+    setPendingUser(null);
     await firebaseSignOut(auth);
   };
 
@@ -683,7 +818,17 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           'code' in authErr &&
           (authErr as { code: string }).code === 'auth/requires-recent-login'
         ) {
-          await reauthenticateWithPopup(currentUser, googleProvider);
+          const usesPassword = currentUser.providerData.some((p) => p.providerId === 'password');
+          if (usesPassword && currentUser.email) {
+            const password = window.prompt('Pour confirmer la suppression, saisis ton mot de passe :');
+            if (!password) throw authErr;
+            await reauthenticateWithCredential(
+              currentUser,
+              EmailAuthProvider.credential(currentUser.email, password)
+            );
+          } else {
+            await reauthenticateWithPopup(currentUser, googleProvider);
+          }
           await deleteUser(currentUser);
         } else {
           throw authErr;
@@ -1207,6 +1352,13 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         goals,
         tasks,
         signInWithGoogle,
+        pendingVerificationEmail: pendingUser?.email || null,
+        signUpWithEmail,
+        signInWithEmail,
+        resetPassword,
+        resendVerificationEmail,
+        checkEmailVerified,
+        clearAuthError: () => setAuthError(null),
         signOut,
         completeOnboarding,
         regenerateProgramWithCoach,
