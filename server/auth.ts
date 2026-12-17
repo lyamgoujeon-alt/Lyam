@@ -67,6 +67,10 @@ export function requireUser(kind: LimitKind) {
         audience: PROJECT_ID,
       });
       uid = String(payload.sub || '');
+      if (payload.email_verified !== true) {
+        res.status(403).json({ error: 'Confirme ton e-mail pour utiliser les fonctions IA.' });
+        return;
+      }
     } catch {
       res.status(401).json({ error: 'Session expirée : reconnecte-toi.' });
       return;
