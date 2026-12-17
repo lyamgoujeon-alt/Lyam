@@ -7,6 +7,7 @@ import {
   CoachUnavailableError,
   adaptSession,
   generateProgram,
+  generateWithFallback,
   getCoachAI,
   type CoachProfile,
   type PlannedSession,
@@ -60,8 +61,7 @@ async function startServer() {
         ? imageBase64.split(',')[1]
         : imageBase64;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateWithFallback(ai, {
         contents: {
           parts: [
             {
@@ -178,8 +178,7 @@ async function startServer() {
         .filter(Boolean)
         .join(' ');
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateWithFallback(ai, {
         contents: {
           parts: [
             {
@@ -294,6 +293,45 @@ async function startServer() {
     res.json({ available: Boolean(getCoachAI()) });
   });
 
+  /**
+   * Les générations du coach peuvent durer plus d'une minute. Pour éviter qu'un proxy coupe
+   * la connexion faute d'activité, on répond tout de suite (200) et on envoie un espace
+   * toutes les 5 s ; le JSON final arrive à la fin (les espaces en tête sont ignorés par JSON.parse).
+   * En cas d'erreur, le corps contient { error, code, status }.
+   */
+  const streamCoach = async (res: express.Response, label: string, work: () => Promise<unknown>) => {
+    res.status(200);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+    const keepAlive = setInterval(() => res.write(' '), 5000);
+    const started = Date.now();
+    try {
+      const result = await work();
+      console.log(`${label} OK en ${Math.round((Date.now() - started) / 1000)} s`);
+      res.end(JSON.stringify(result));
+    } catch (error) {
+      console.error(`${label} échec après ${Math.round((Date.now() - started) / 1000)} s :`, error);
+      res.locals.refundQuota?.();
+      const captured = { status: 500, body: {} as Record<string, unknown> };
+      const fake = {
+        status(code: number) {
+          captured.status = code;
+          return fake;
+        },
+        json(body: Record<string, unknown>) {
+          captured.body = body;
+          return fake;
+        },
+      };
+      coachError(fake as unknown as express.Response, error, label);
+      res.end(JSON.stringify({ ...captured.body, status: captured.status }));
+    } finally {
+      clearInterval(keepAlive);
+    }
+  };
+
   const coachError = (res: express.Response, error: unknown, label: string) => {
     console.error(`${label}:`, error);
     if (error instanceof CoachUnavailableError) {
@@ -314,6 +352,12 @@ async function startServer() {
         });
         return;
       }
+      if (error.status === 503 || error.status === 500 || error.status === 504) {
+        res.status(503).json({
+          error: 'Les serveurs Gemini sont surchargés en ce moment (erreur ' + error.status + '). Réessaie dans quelques minutes.',
+        });
+        return;
+      }
       res.status(502).json({ error: `Erreur du coach IA (${error.status}). Réessaie.` });
       return;
     }
@@ -323,25 +367,22 @@ async function startServer() {
   };
 
   app.post('/api/generate-program', requireUser('program'), async (req, res) => {
-    try {
-      const body = (req.body || {}) as {
-        profile?: CoachProfile;
-        focusNote?: string;
-        recentWorkouts?: RecentWorkout[];
-      };
-      const result = await generateProgram({
+    const body = (req.body || {}) as {
+      profile?: CoachProfile;
+      focusNote?: string;
+      recentWorkouts?: RecentWorkout[];
+    };
+    await streamCoach(res, 'Génération du programme', () =>
+      generateProgram({
         profile: body.profile || {},
         focusNote: body.focusNote,
         recentWorkouts: Array.isArray(body.recentWorkouts) ? body.recentWorkouts.slice(0, 12) : [],
-      });
-      res.json(result);
-    } catch (error) {
-      coachError(res, error, 'Program generation error');
-    }
+      })
+    );
   });
 
   app.post('/api/adapt-session', requireUser('adapt'), async (req, res) => {
-    try {
+    {
       const body = (req.body || {}) as {
         profile?: CoachProfile;
         reason?: string;
@@ -352,21 +393,20 @@ async function startServer() {
         recentWorkouts?: RecentWorkout[];
       };
       if (!body.plannedSession || !Array.isArray(body.plannedSession.exercises)) {
+        res.locals.refundQuota?.();
         res.status(400).json({ error: 'Séance prévue manquante.' });
         return;
       }
-      const result = await adaptSession({
+      const planned = body.plannedSession;
+      await streamCoach(res, 'Séance alternative', () => adaptSession({
         profile: body.profile || {},
         reason: String(body.reason || 'other'),
         details: body.details,
         availableMinutes: body.availableMinutes,
-        plannedSession: body.plannedSession,
+        plannedSession: planned,
         weekProgram: Array.isArray(body.weekProgram) ? body.weekProgram.slice(0, 7) : [],
         recentWorkouts: Array.isArray(body.recentWorkouts) ? body.recentWorkouts.slice(0, 8) : [],
-      });
-      res.json(result);
-    } catch (error) {
-      coachError(res, error, 'Adapt session error');
+      }));
     }
   });
 

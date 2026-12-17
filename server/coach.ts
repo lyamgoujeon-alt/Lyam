@@ -10,7 +10,7 @@
  *
  * Utilise la même clé GEMINI_API_KEY que l'analyse des repas et des photos.
  */
-import { GoogleGenAI, type Schema } from '@google/genai';
+import { ApiError, GoogleGenAI, type GenerateContentParameters, type Schema } from '@google/genai';
 
 export const MUSCLE_IDS = [
   'chest',
@@ -34,7 +34,37 @@ export type MuscleKey = (typeof MUSCLE_IDS)[number];
 export const EXERCISE_MODES = ['weight', 'bodyweight', 'time', 'distance'] as const;
 export type ExerciseModeKey = (typeof EXERCISE_MODES)[number];
 
-const MODEL = 'gemini-4-hydrogen';
+/**
+ * Modèles essayés dans l'ordre. Si le premier est surchargé (503), indisponible (404)
+ * ou a épuisé son quota gratuit (429), on passe au suivant au lieu d'abandonner.
+ */
+const MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-flash-latest'];
+const RETRYABLE = new Set([404, 429, 500, 502, 503, 504]);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export async function generateWithFallback(
+  ai: GoogleGenAI,
+  params: Omit<GenerateContentParameters, 'model'>
+) {
+  let lastError: unknown = null;
+  for (let i = 0; i < MODELS.length; i++) {
+    const model = MODELS[i];
+    // Une 2e chance sur le même modèle après une courte pause (les 503 sont souvent passagers)
+    for (let retry = 0; retry < 2; retry++) {
+      try {
+        return await ai.models.generateContent({ ...params, model });
+      } catch (error) {
+        lastError = error;
+        if (!(error instanceof ApiError) || !RETRYABLE.has(error.status)) throw error;
+        const skip = error.status === 404 || error.status === 429 || retry === 1;
+        console.warn(`Gemini ${model} : erreur ${error.status}, ${skip ? 'modèle suivant' : 'nouvel essai'}`);
+        if (skip) break;
+        await sleep(retry === 0 ? 2000 : 500);
+      }
+    }
+  }
+  throw lastError;
+}
 
 let client: GoogleGenAI | null = null;
 export function getCoachAI(): GoogleGenAI | null {
@@ -96,8 +126,7 @@ async function callCoachJSON<T>(params: {
   let lastError: unknown = null;
   // 2 tentatives : une réponse JSON tronquée ou invalide est simplement redemandée.
   for (let attempt = 0; attempt < 2; attempt++) {
-    const response = await ai.models.generateContent({
-      model: MODEL,
+    const response = await generateWithFallback(ai, {
       contents: params.prompt,
       config: {
         systemInstruction: params.system,

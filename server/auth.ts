@@ -52,6 +52,12 @@ function consume(uid: string, kind: LimitKind): boolean {
   return true;
 }
 
+function refund(uid: string, kind: LimitKind) {
+  const key = `${uid}:${kind}`;
+  const used = usage.get(key) || 0;
+  if (used > 0) usage.set(key, used - 1);
+}
+
 export function requireUser(kind: LimitKind) {
   return async (req: Request, res: Response, next: NextFunction) => {
     const header = req.headers.authorization || '';
@@ -79,6 +85,8 @@ export function requireUser(kind: LimitKind) {
       res.status(401).json({ error: 'Connecte-toi pour utiliser les fonctions IA.' });
       return;
     }
+    // Un appel qui échoue est "remboursé" : seules les réussites comptent dans la limite du jour.
+    res.locals.refundQuota = () => refund(uid, kind);
     if (!consume(uid, kind)) {
       res.status(429).json({
         error: `Limite du jour atteinte (${DAILY_LIMITS[kind]} par jour pendant la phase de test). Réessaie demain.`,
