@@ -35,33 +35,95 @@ export const EXERCISE_MODES = ['weight', 'bodyweight', 'time', 'distance'] as co
 export type ExerciseModeKey = (typeof EXERCISE_MODES)[number];
 
 /**
- * Modèles essayés dans l'ordre. Si le premier est surchargé (503), indisponible (404)
- * ou a épuisé son quota gratuit (429), on passe au suivant au lieu d'abandonner.
+ * Modèles préférés, dans l'ordre. La liste réelle vient de l'API (models.list) : on ne garde
+ * que les modèles texte réellement ouverts à la clé, pour ne jamais appeler un nom inexistant (404).
  */
-const MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-flash-latest'];
+const PREFERRED_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-flash-latest'];
+const EXCLUDED_MODEL = /tts|live|image|imagen|embedding|robotics|omni|nano|banana|audio|aqa|learnlm|veo|computer|native|thinking-exp/i;
 const RETRYABLE = new Set([404, 429, 500, 502, 503, 504]);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+let modelCache: { at: number; models: string[]; listError: string | null } | null = null;
+
+function versionOf(name: string): number {
+  const m = name.match(/gemini-(\d+(?:\.\d+)?)/);
+  return m ? Number(m[1]) : 0;
+}
+
+function rankModel(name: string): number {
+  const pref = PREFERRED_MODELS.indexOf(name);
+  if (pref >= 0) return pref;
+  let score = 100 - versionOf(name) * 5; // plus récent d'abord
+  if (/lite/.test(name)) score += 30; // les "lite" en dernier recours
+  if (/pro/.test(name)) score += 10; // plus lents : après les flash
+  if (/preview|exp/.test(name)) score += 5;
+  return 10 + score;
+}
+
+export async function availableCoachModels(ai: GoogleGenAI) {
+  if (modelCache && Date.now() - modelCache.at < 60 * 60 * 1000) return modelCache;
+  const found: string[] = [];
+  let listError: string | null = null;
+  try {
+    const pager = await Promise.race([
+      ai.models.list({ config: { pageSize: 100 } }),
+      sleep(10_000).then(() => {
+        throw new Error('délai dépassé');
+      }),
+    ]);
+    for await (const model of pager) {
+      const name = String(model.name || '').replace(/^models\//, '');
+      if (!name.startsWith('gemini')) continue;
+      if (EXCLUDED_MODEL.test(name)) continue;
+      if (model.supportedActions && !model.supportedActions.includes('generateContent')) continue;
+      found.push(name);
+      if (found.length > 80) break;
+    }
+  } catch (error) {
+    listError = error instanceof Error ? error.message : String(error);
+    console.warn('Liste des modèles Gemini indisponible :', listError);
+  }
+  const models = found.length
+    ? [...new Set(found)].sort((x, y) => rankModel(x) - rankModel(y)).slice(0, 5)
+    : PREFERRED_MODELS;
+  console.log('Modèles Gemini utilisés pour le coach :', models.join(', '));
+  modelCache = { at: Date.now(), models, listError };
+  return modelCache;
+}
 
 export async function generateWithFallback(
   ai: GoogleGenAI,
   params: Omit<GenerateContentParameters, 'model'>
 ) {
+  const { models } = await availableCoachModels(ai);
+  const started = Date.now();
+  const tried: string[] = [];
   let lastError: unknown = null;
-  for (let i = 0; i < MODELS.length; i++) {
-    const model = MODELS[i];
-    // Une 2e chance sur le même modèle après une courte pause (les 503 sont souvent passagers)
+  for (const model of models) {
+    // Une 2e chance sur le même modèle après une courte pause (les 503 rapides sont souvent passagers)
     for (let retry = 0; retry < 2; retry++) {
+      const callStart = Date.now();
       try {
         return await ai.models.generateContent({ ...params, model });
       } catch (error) {
         lastError = error;
         if (!(error instanceof ApiError) || !RETRYABLE.has(error.status)) throw error;
-        const skip = error.status === 404 || error.status === 429 || retry === 1;
+        tried.push(`${model}:${error.status}`);
+        const slow = Date.now() - callStart > 15_000;
+        const skip = error.status === 404 || error.status === 429 || retry === 1 || slow;
         console.warn(`Gemini ${model} : erreur ${error.status}, ${skip ? 'modèle suivant' : 'nouvel essai'}`);
         if (skip) break;
-        await sleep(retry === 0 ? 2000 : 500);
+        await sleep(2000);
       }
     }
+    if (Date.now() - started > 200_000) break; // la tâche ne doit pas durer indéfiniment
+  }
+  if (lastError instanceof ApiError) {
+    console.error('Tous les modèles Gemini ont échoué :', tried.join(', '));
+    // Le 404 d'un dernier modèle masquerait le vrai problème (surcharge) : on garde l'erreur la plus parlante
+    const statuses = tried.map((t) => Number(t.split(':').pop()));
+    const status = statuses.includes(503) ? 503 : statuses.includes(429) ? 429 : lastError.status;
+    throw new ApiError({ message: `${lastError.message} [${tried.join(', ')}]`, status });
   }
   throw lastError;
 }
