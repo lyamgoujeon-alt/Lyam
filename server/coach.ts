@@ -10,6 +10,7 @@
  *
  * Utilise la même clé GEMINI_API_KEY que l'analyse des repas et des photos.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { ApiError, GoogleGenAI, type GenerateContentParameters, type Schema } from '@google/genai';
 
 export const MUSCLE_IDS = [
@@ -42,6 +43,14 @@ const PREFERRED_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-flash
 const EXCLUDED_MODEL = /tts|live|image|imagen|embedding|robotics|omni|nano|banana|audio|aqa|learnlm|veo|computer|native|thinking-exp/i;
 const RETRYABLE = new Set([404, 429, 500, 502, 503, 504]);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Journal de la tâche en cours (modèle essayé, statut, durée), renvoyé au navigateur pour diagnostic. */
+export const coachTrace = new AsyncLocalStorage<string[]>();
+const trace = (line: string) => {
+  const store = coachTrace.getStore();
+  if (store && store.length < 40) store.push(line);
+};
+const CALL_TIMEOUT_MS = 100_000;
 
 let modelCache: { at: number; models: string[]; listError: string | null } | null = null;
 
@@ -104,10 +113,27 @@ export async function generateWithFallback(
     for (let retry = 0; retry < 2; retry++) {
       const callStart = Date.now();
       try {
-        return await ai.models.generateContent({ ...params, model });
+        const response = await ai.models.generateContent({
+          ...params,
+          model,
+          config: { ...params.config, httpOptions: { ...params.config?.httpOptions, timeout: CALL_TIMEOUT_MS } },
+        });
+        trace(`${model} : OK en ${Math.round((Date.now() - callStart) / 1000)} s`);
+        return response;
       } catch (error) {
         lastError = error;
-        if (!(error instanceof ApiError) || !RETRYABLE.has(error.status)) throw error;
+        const secs = Math.round((Date.now() - callStart) / 1000);
+        const status = error instanceof ApiError ? error.status : 0;
+        trace(`${model} : ${status ? 'erreur ' + status : (error instanceof Error ? error.message : 'erreur').slice(0, 80)} en ${secs} s`);
+        // Délai dépassé (pas de statut HTTP) : on passe au modèle suivant
+        if (!(error instanceof ApiError)) {
+          if (/abort|timeout|timed out|deadline/i.test(String((error as Error)?.message || error))) {
+            tried.push(`${model}:timeout`);
+            break;
+          }
+          throw error;
+        }
+        if (!RETRYABLE.has(error.status)) throw error;
         tried.push(`${model}:${error.status}`);
         const slow = Date.now() - callStart > 15_000;
         const skip = error.status === 404 || error.status === 429 || retry === 1 || slow;
@@ -116,7 +142,7 @@ export async function generateWithFallback(
         await sleep(2000);
       }
     }
-    if (Date.now() - started > 200_000) break; // la tâche ne doit pas durer indéfiniment
+    if (Date.now() - started > 240_000) break; // la tâche ne doit pas durer indéfiniment
   }
   if (lastError instanceof ApiError) {
     console.error('Tous les modèles Gemini ont échoué :', tried.join(', '));
@@ -124,6 +150,9 @@ export async function generateWithFallback(
     const statuses = tried.map((t) => Number(t.split(':').pop()));
     const status = statuses.includes(503) ? 503 : statuses.includes(429) ? 429 : lastError.status;
     throw new ApiError({ message: `${lastError.message} [${tried.join(', ')}]`, status });
+  }
+  if (tried.length) {
+    throw new ApiError({ message: `Délai dépassé [${tried.join(', ')}]`, status: 504 });
   }
   throw lastError;
 }
