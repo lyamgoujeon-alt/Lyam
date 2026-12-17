@@ -39,7 +39,9 @@ export type ExerciseModeKey = (typeof EXERCISE_MODES)[number];
  * Modèles préférés, dans l'ordre. La liste réelle vient de l'API (models.list) : on ne garde
  * que les modèles texte réellement ouverts à la clé, pour ne jamais appeler un nom inexistant (404).
  */
-const PREFERRED_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-flash-latest'];
+// Mesuré en production (déc. 2026) : gemini-3.8-flash répond en ~9 s ; gemini-4-hydrogen
+// dépasse souvent 30 s même pour un mot ; carbon/neon sont hors quota gratuit, argon fermé.
+const PREFERRED_MODELS = ['gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-flash-latest'];
 const EXCLUDED_MODEL = /tts|live|image|imagen|embedding|robotics|omni|nano|banana|audio|aqa|learnlm|veo|computer|native|thinking-exp/i;
 const RETRYABLE = new Set([404, 429, 500, 502, 503, 504]);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
