@@ -37,7 +37,7 @@ import {
   generateAdaptedPrograms,
   type OnboardingInput,
 } from '../lib/programGenerator';
-import { fetchCoachProgram, saveCoachMeta, type CoachPlanMeta } from '../lib/coach';
+import { fetchCoachProgram, saveCoachError, saveCoachMeta, type CoachPlanMeta } from '../lib/coach';
 import { loadLocalSports, sanitizeSports, saveLocalSports } from '../lib/sports';
 import type {
   AppTab,
@@ -609,8 +609,10 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         adaptedPrograms = coachResult.programs;
         saveCoachMeta(user.uid, coachResult.meta);
       }
-    } catch {
-      // Coach IA indisponible (clé absente, hors ligne) : générateur local de secours
+    } catch (err) {
+      // Coach IA indisponible : programme local de secours, signalé dans l'onglet Sport
+      console.warn('Coach IA indisponible, programme de secours utilisé :', err);
+      saveCoachError(user.uid, err instanceof Error ? err.message : 'Le coach IA n’a pas répondu.');
     }
 
     if (input.sports) await saveSports(input.sports);

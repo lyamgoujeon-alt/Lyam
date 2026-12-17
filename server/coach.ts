@@ -10,7 +10,7 @@
  *
  * Utilise la même clé GEMINI_API_KEY que l'analyse des repas et des photos.
  */
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, type Schema } from '@google/genai';
 
 export const MUSCLE_IDS = [
   'chest',
@@ -50,18 +50,25 @@ export function getCoachAI(): GoogleGenAI | null {
 
 export class CoachUnavailableError extends Error {}
 
-/** Gemini n'accepte pas tous les mots-clés JSON Schema : on retire additionalProperties. */
-function toGeminiSchema(schema: unknown): unknown {
-  if (Array.isArray(schema)) return schema.map(toGeminiSchema);
-  if (schema && typeof schema === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(schema as Record<string, unknown>)) {
-      if (k === 'additionalProperties') continue;
-      out[k] = toGeminiSchema(v);
-    }
-    return out;
+/**
+ * Convertit nos schémas JSON en schéma Gemini (responseSchema), le format déjà utilisé avec
+ * succès par l'analyse des repas : types en majuscules, ordre des propriétés imposé.
+ */
+function toGeminiSchema(schema: unknown): Schema {
+  const src = (schema || {}) as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  if (typeof src.type === 'string') out.type = src.type.toUpperCase();
+  if (typeof src.description === 'string') out.description = src.description;
+  if (Array.isArray(src.enum)) out.enum = src.enum;
+  if (Array.isArray(src.required)) out.required = src.required;
+  if (src.items) out.items = toGeminiSchema(src.items);
+  if (src.properties && typeof src.properties === 'object') {
+    const props: Record<string, Schema> = {};
+    for (const [k, v] of Object.entries(src.properties as Record<string, unknown>)) props[k] = toGeminiSchema(v);
+    out.properties = props;
+    out.propertyOrdering = Object.keys(props);
   }
-  return schema;
+  return out as Schema;
 }
 
 function parseJSON<T>(text: string): T {
@@ -95,9 +102,8 @@ async function callCoachJSON<T>(params: {
       config: {
         systemInstruction: params.system,
         responseMimeType: 'application/json',
-        responseJsonSchema: toGeminiSchema(params.schema),
+        responseSchema: toGeminiSchema(params.schema),
         temperature: params.temperature ?? 0.4,
-        maxOutputTokens: 16384,
       },
     });
     const text = (response.text || '').trim();
@@ -512,14 +518,19 @@ ${describeHistory(input.recentWorkouts || [])}
 - Respecte l'objectif précis donné pour chaque sport (ex : figure visée, course visée).
 - Vérifie avant de répondre que le volume de musculation par muscle respecte les fourchettes du niveau (en comptant le travail des autres sports) et que chaque séance tient dans la durée demandée.`;
 
+  const startedAt = Date.now();
   const raw = await callCoachJSON<RawProgram>({ system: COACH_SYSTEM, prompt, schema: programSchema });
+  const firstCallMs = Date.now() - startedAt;
 
   const bodyweightOnly = isBodyweightOnly(equipment);
   let program = normalizeProgram(raw, bodyweightOnly);
 
   // Contrôle qualité : si un critère n'est pas respecté, Gemini corrige son programme une fois.
   const problems = auditProgram(program, profile, sessionsPerWeek, bodyweightOnly);
-  if (problems.length > 0) {
+  if (problems.length > 0) console.warn('Programme à corriger :', problems);
+  // La correction refait un appel complet : on l'évite si le premier a déjà été long,
+  // pour ne pas dépasser le délai maximal d'une requête sur l'hébergement.
+  if (problems.length > 0 && firstCallMs < 90_000) {
     try {
       const fixed = await callCoachJSON<RawProgram>({
         system: COACH_SYSTEM,
