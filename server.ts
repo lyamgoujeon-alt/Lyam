@@ -7,6 +7,7 @@ import {
   CoachUnavailableError,
   adaptSession,
   generateProgram,
+  generateWithFallback,
   getCoachAI,
   type CoachProfile,
   type PlannedSession,
@@ -60,8 +61,7 @@ async function startServer() {
         ? imageBase64.split(',')[1]
         : imageBase64;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateWithFallback(ai, {
         contents: {
           parts: [
             {
@@ -178,8 +178,7 @@ async function startServer() {
         .filter(Boolean)
         .join(' ');
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateWithFallback(ai, {
         contents: {
           parts: [
             {
@@ -350,6 +349,12 @@ async function startServer() {
       if (error.status === 429) {
         res.status(429).json({
           error: 'Quota gratuit du coach IA atteint pour le moment, réessaie dans quelques minutes.',
+        });
+        return;
+      }
+      if (error.status === 503 || error.status === 500 || error.status === 504) {
+        res.status(503).json({
+          error: 'Les serveurs Gemini sont surchargés en ce moment (erreur ' + error.status + '). Réessaie dans quelques minutes.',
         });
         return;
       }
