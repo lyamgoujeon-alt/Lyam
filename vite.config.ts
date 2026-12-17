@@ -16,7 +16,7 @@ export default defineConfig(() => {
           id: '/',
           name: 'LifeTracker',
           short_name: 'LifeTracker',
-          description: 'Carnet de musculation et suivi quotidien minimaliste.',
+          description: 'Coach sportif IA multi-sport, nutrition et progression.',
           theme_color: '#000000',
           background_color: '#000000',
           display: 'standalone',

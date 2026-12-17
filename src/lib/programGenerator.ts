@@ -1,6 +1,6 @@
 import { createId } from './date';
 import { getExerciseMuscleInfo } from '../components/MuscleDiagram';
-import type { FitnessLevel, PrimaryGoal, ProgramExercise, WorkoutSession } from '../types';
+import type { FitnessLevel, PrimaryGoal, ProgramExercise, SportEntry } from '../types';
 
 export interface OnboardingInput {
   firstName: string;
@@ -13,6 +13,7 @@ export interface OnboardingInput {
   sessionDurationMin: number;
   equipment: string;
   limitations: string;
+  sports?: SportEntry[];
 }
 
 export interface GeneratedTargets {
@@ -954,99 +955,4 @@ export function generateAdaptedPrograms(input: OnboardingInput): GeneratedProgra
     order: idx,
     exercises: s.moves.slice(0, maxExercises).map(makeEx),
   }));
-}
-
-export async function generateGeminiPrograms(
-  input: OnboardingInput,
-  options?: {
-    focusNote?: string;
-    recentWorkouts?: WorkoutSession[];
-  }
-): Promise<{ programs: GeneratedProgramTemplate[]; rationale: string }> {
-  const recentWorkouts = (options?.recentWorkouts || []).slice(0, 8).map((w) => ({
-    programName: w.programName,
-    dateKey: w.dateKey,
-    totalVolumeKg: w.totalVolumeKg,
-    exercises: w.exercises
-      .map((ex) => {
-        const done = ex.sets.filter((s) => s.completed);
-        if (done.length === 0) return null;
-        const best = done.reduce((a, b) =>
-          b.weightKg * b.reps > a.weightKg * a.reps ? b : a
-        );
-        return {
-          name: ex.name,
-          maxWeightKg: best.weightKg,
-          bestReps: best.reps,
-        };
-      })
-      .filter((x): x is { name: string; maxWeightKg: number; bestReps: number } => Boolean(x)),
-  }));
-
-  const response = await fetch('/api/generate-program', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      age: input.age,
-      weightKg: input.weightKg,
-      heightCm: input.heightCm,
-      level: input.level,
-      primaryGoal: input.primaryGoal,
-      sessionsPerWeek: input.sessionsPerWeek,
-      sessionDurationMin: input.sessionDurationMin,
-      equipment: input.equipment,
-      limitations: input.limitations,
-      focusNote: options?.focusNote || '',
-      recentWorkouts,
-    }),
-  });
-
-  const data = (await response.json()) as {
-    rationale?: string;
-    programs?: Array<{
-      name: string;
-      subtitle: string;
-      dayLabel: string;
-      order: number;
-      exercises: Array<{
-        name: string;
-        targetSets: number;
-        targetReps: string;
-        defaultWeightKg: number;
-        restSeconds?: number;
-        notes?: string;
-      }>;
-    }>;
-    error?: string;
-  };
-
-  if (!response.ok || !Array.isArray(data.programs) || data.programs.length === 0) {
-    throw new Error(data.error || 'Génération Gemini impossible pour le moment.');
-  }
-
-  const programs: GeneratedProgramTemplate[] = data.programs.map((p, idx) => ({
-    id: createId(`prog_${idx}`),
-    name: p.name,
-    subtitle: p.subtitle,
-    dayLabel: p.dayLabel,
-    order: idx,
-    exercises: p.exercises.map((ex) => {
-      const muscles = getExerciseMuscleInfo(ex.name);
-      return {
-        id: createId('ex'),
-        name: ex.name,
-        targetSets: ex.targetSets,
-        targetReps: ex.targetReps,
-        defaultWeightKg: ex.defaultWeightKg,
-        restSeconds: ex.restSeconds || 90,
-        muscleGroups: muscles.primaryLabels,
-        ...(ex.notes ? { notes: ex.notes } : {}),
-      };
-    }),
-  }));
-
-  return {
-    programs,
-    rationale: data.rationale || 'Programme optimisé par Gemini selon votre profil.',
-  };
 }

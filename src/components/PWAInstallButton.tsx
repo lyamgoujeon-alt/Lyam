@@ -39,8 +39,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
           onClick={() => setShowIOSGuide(true)}
           className={
             compact
-              ? 'min-h-[40px] px-3 py-1.5 rounded-xl border border-[#27272A] bg-[#0A0A0A] text-white text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:border-[#3F3F46] transition-colors'
-              : 'w-full min-h-[48px] px-4 py-3 rounded-xl border border-[#27272A] bg-[#111111] text-white text-sm font-medium flex items-center justify-center gap-2 whitespace-nowrap shrink-0 hover:border-[#3F3F46] transition-colors'
+              ? 'min-h-[40px] px-3 py-1.5 rounded-xl border border-white/10 bg-white/[0.04] text-white text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:border-white/20 transition-colors'
+              : 'w-full min-h-[48px] px-4 py-3 rounded-xl border border-white/10 bg-white/[0.06] text-white text-sm font-medium flex items-center justify-center gap-2 whitespace-nowrap shrink-0 hover:border-white/20 transition-colors'
           }
         >
           <Download className="w-4 h-4 shrink-0" />
@@ -53,7 +53,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
             onClick={() => setShowIOSGuide(false)}
           >
             <div
-              className="w-full max-w-md rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-6 space-y-5"
+              className="w-full max-w-md rounded-2xl glass p-6 space-y-5"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between">
@@ -64,32 +64,32 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                   type="button"
                   onClick={() => setShowIOSGuide(false)}
                   aria-label="Fermer"
-                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#71717A] hover:text-white transition-colors"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#878787] hover:text-white transition-colors"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
               <div className="space-y-4 text-sm text-[#A1A1AA]">
-                <div className="flex items-start gap-3 pb-3 border-b border-[#1F1F1F]">
-                  <div className="w-8 h-8 rounded-lg bg-[#111111] border border-[#1F1F1F] flex items-center justify-center text-white shrink-0">
+                <div className="flex items-start gap-3 pb-3 border-b border-white/[0.07]">
+                  <div className="w-8 h-8 rounded-lg bg-white/[0.06] border border-white/[0.07] flex items-center justify-center text-white shrink-0">
                     <Share className="w-4 h-4" />
                   </div>
                   <div>
                     <p className="text-white font-medium">1. Touchez Partager dans Safari</p>
-                    <p className="text-xs text-[#71717A] mt-0.5">
+                    <p className="text-xs text-[#878787] mt-0.5">
                       Icône carrée avec une flèche vers le haut en bas de l’écran.
                     </p>
                   </div>
                 </div>
 
                 <div className="flex items-start gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-[#111111] border border-[#1F1F1F] flex items-center justify-center text-white shrink-0">
+                  <div className="w-8 h-8 rounded-lg bg-white/[0.06] border border-white/[0.07] flex items-center justify-center text-white shrink-0">
                     <PlusSquare className="w-4 h-4" />
                   </div>
                   <div>
                     <p className="text-white font-medium">2. Sur l’écran d’accueil</p>
-                    <p className="text-xs text-[#71717A] mt-0.5">
+                    <p className="text-xs text-[#878787] mt-0.5">
                       Faites défiler le menu et validez pour lancer LifeTrader en mode plein écran.
                     </p>
                   </div>

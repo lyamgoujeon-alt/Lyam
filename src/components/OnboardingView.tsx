@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Loader2 } from 'lucide-react';
+import { SportsEditor } from './SportsEditor';
+import { trackedSessionsPerWeek } from '../lib/sports';
 import { useLifeTrader } from '../context/LifeTraderContext';
 import { computePersonalizedTargets } from '../lib/programGenerator';
 import { BrandLogo } from './BrandLogo';
-import type { FitnessLevel, PrimaryGoal } from '../types';
+import type { FitnessLevel, PrimaryGoal, SportEntry } from '../types';
 
 const GOAL_OPTIONS: Array<{ id: PrimaryGoal; title: string; subtitle: string }> = [
   { id: 'muscle_gain', title: 'Prise de muscle', subtitle: 'Hypertrophie & surplus contrôlé' },
@@ -71,6 +73,8 @@ function parseInitialEquipment(raw?: string): {
   };
 }
 
+const TOTAL_STEPS = 4;
+
 export const OnboardingView: React.FC = () => {
   const { profile, completeOnboarding, setShowOnboardingOverride } = useLifeTrader();
 
@@ -85,6 +89,22 @@ export const OnboardingView: React.FC = () => {
   const [primaryGoal, setPrimaryGoal] = useState<PrimaryGoal>(profile?.primaryGoal || 'muscle_gain');
   const [sessionsPerWeek, setSessionsPerWeek] = useState(profile?.sessionsPerWeek || 4);
   const [sessionDurationMin, setSessionDurationMin] = useState(profile?.sessionDurationMin || 60);
+  const [sports, setSports] = useState<SportEntry[]>(() =>
+    profile?.sports && profile.sports.length > 0
+      ? profile.sports
+      : [
+          {
+            id: 'musculation',
+            name: 'Musculation',
+            tracked: true,
+            sessionsPerWeek: profile?.sessionsPerWeek || 4,
+            level: profile?.level || 'intermediate',
+            goal: '',
+          },
+        ]
+  );
+  const hasTrackedSports = sports.some((s) => s.tracked);
+  const effectiveSessions = trackedSessionsPerWeek(sports, sessionsPerWeek);
 
   const [equipmentMode, setEquipmentMode] = useState<EquipmentMode>(initialEq.mode);
   const [homeItems, setHomeItems] = useState<string[]>(initialEq.items);
@@ -131,7 +151,7 @@ export const OnboardingView: React.FC = () => {
         heightCm: Number(heightCm) || 178,
         level,
         primaryGoal,
-        sessionsPerWeek,
+        sessionsPerWeek: effectiveSessions,
         sessionDurationMin,
         equipment: resolvedEquipment,
         limitations: combinedLimitations,
@@ -143,7 +163,7 @@ export const OnboardingView: React.FC = () => {
       heightCm,
       level,
       primaryGoal,
-      sessionsPerWeek,
+      effectiveSessions,
       sessionDurationMin,
       resolvedEquipment,
       combinedLimitations,
@@ -182,10 +202,11 @@ export const OnboardingView: React.FC = () => {
         heightCm: Number(heightCm) || 178,
         level,
         primaryGoal,
-        sessionsPerWeek,
+        sessionsPerWeek: effectiveSessions,
         sessionDurationMin,
         equipment: resolvedEquipment,
         limitations: combinedLimitations,
+        sports,
       });
     } finally {
       setSubmitting(false);
@@ -193,7 +214,7 @@ export const OnboardingView: React.FC = () => {
   };
 
   return (
-    <div className="min-h-[100dvh] bg-black text-white pt-safe pb-safe">
+    <div className="min-h-[100dvh] text-white pt-safe pb-safe">
       <div className="min-h-[100dvh] flex flex-col justify-between px-5 py-6 max-w-xl mx-auto">
         {/* Header & Progress */}
         <div className="space-y-4">
@@ -205,7 +226,7 @@ export const OnboardingView: React.FC = () => {
               </span>
             </div>
             <div className="flex items-center gap-3">
-              <span className="font-mono-num text-xs text-[#71717A]">Étape {step} / 3</span>
+              <span className="font-mono-num text-xs text-[#878787]">Étape {step} / {TOTAL_STEPS}</span>
               {profile?.onboardingCompleted && (
                 <button
                   type="button"
@@ -217,10 +238,10 @@ export const OnboardingView: React.FC = () => {
               )}
             </div>
           </div>
-          <div className="h-1 w-full rounded-full bg-[#1F1F1F] overflow-hidden">
+          <div className="h-1 w-full rounded-full bg-white/10 overflow-hidden">
             <div
               className="h-full bg-white transition-all duration-200"
-              style={{ width: `${Math.round((step / 3) * 100)}%` }}
+              style={{ width: `${Math.round((step / TOTAL_STEPS) * 100)}%` }}
             />
           </div>
         </div>
@@ -233,38 +254,38 @@ export const OnboardingView: React.FC = () => {
                 <h1 className="font-display text-3xl font-bold tracking-tight text-white">
                   Profil athlétique
                 </h1>
-                <p className="text-sm text-[#71717A]">
+                <p className="text-sm text-[#878787]">
                   Ces paramètres servent à calculer vos besoins énergétiques et votre charge de départ.
                 </p>
               </div>
 
-              <div className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-5 space-y-4">
+              <div className="rounded-2xl glass p-5 space-y-4">
                 <label className="block space-y-1.5">
-                  <span className="text-xs text-[#71717A]">Prénom</span>
+                  <span className="text-xs text-[#878787]">Prénom</span>
                   <input
                     type="text"
                     value={firstName}
                     onChange={(e) => setFirstName(e.target.value)}
                     placeholder="Votre prénom"
                     maxLength={60}
-                    className="w-full h-11 px-3 rounded-xl bg-[#111111] border border-[#27272A] text-sm text-white placeholder-[#71717A] focus:outline-none focus:border-white"
+                    className="w-full h-11 px-3 rounded-xl bg-white/[0.06] border border-white/10 text-sm text-white placeholder-[#878787] focus:outline-none focus:border-white"
                   />
                 </label>
 
                 <div className="grid grid-cols-3 gap-3">
                   <label className="space-y-1.5">
-                    <span className="text-xs text-[#71717A]">Âge</span>
+                    <span className="text-xs text-[#878787]">Âge</span>
                     <input
                       type="number"
                       min="12"
                       max="100"
                       value={age}
                       onChange={(e) => setAge(e.target.value)}
-                      className="w-full h-11 px-3 rounded-xl bg-[#111111] border border-[#27272A] text-center font-mono-num text-base font-bold text-white focus:outline-none focus:border-white"
+                      className="w-full h-11 px-3 rounded-xl bg-white/[0.06] border border-white/10 text-center font-mono-num text-base font-bold text-white focus:outline-none focus:border-white"
                     />
                   </label>
                   <label className="space-y-1.5">
-                    <span className="text-xs text-[#71717A]">Poids (kg)</span>
+                    <span className="text-xs text-[#878787]">Poids (kg)</span>
                     <input
                       type="number"
                       step="0.5"
@@ -272,24 +293,24 @@ export const OnboardingView: React.FC = () => {
                       max="300"
                       value={weightKg}
                       onChange={(e) => setWeightKg(e.target.value)}
-                      className="w-full h-11 px-3 rounded-xl bg-[#111111] border border-[#27272A] text-center font-mono-num text-base font-bold text-white focus:outline-none focus:border-white"
+                      className="w-full h-11 px-3 rounded-xl bg-white/[0.06] border border-white/10 text-center font-mono-num text-base font-bold text-white focus:outline-none focus:border-white"
                     />
                   </label>
                   <label className="space-y-1.5">
-                    <span className="text-xs text-[#71717A]">Taille (cm)</span>
+                    <span className="text-xs text-[#878787]">Taille (cm)</span>
                     <input
                       type="number"
                       min="120"
                       max="230"
                       value={heightCm}
                       onChange={(e) => setHeightCm(e.target.value)}
-                      className="w-full h-11 px-3 rounded-xl bg-[#111111] border border-[#27272A] text-center font-mono-num text-base font-bold text-white focus:outline-none focus:border-white"
+                      className="w-full h-11 px-3 rounded-xl bg-white/[0.06] border border-white/10 text-center font-mono-num text-base font-bold text-white focus:outline-none focus:border-white"
                     />
                   </label>
                 </div>
 
                 <div className="space-y-2 pt-1">
-                  <span className="text-xs text-[#71717A] block">Niveau sportif</span>
+                  <span className="text-xs text-[#878787] block">Niveau sportif</span>
                   <div className="grid grid-cols-3 gap-2">
                     {(
                       [
@@ -305,7 +326,7 @@ export const OnboardingView: React.FC = () => {
                         className={`min-h-[44px] rounded-xl border text-xs font-semibold transition-colors ${
                           level === lvl.id
                             ? 'bg-white text-black border-white'
-                            : 'bg-[#111111] text-[#A1A1AA] border-[#27272A] hover:text-white'
+                            : 'bg-white/[0.06] text-[#A1A1AA] border-white/10 hover:text-white'
                         }`}
                       >
                         {lvl.label}
@@ -323,7 +344,7 @@ export const OnboardingView: React.FC = () => {
                 <h1 className="font-display text-3xl font-bold tracking-tight text-white">
                   Objectif principal
                 </h1>
-                <p className="text-sm text-[#71717A]">
+                <p className="text-sm text-[#878787]">
                   LifeTracker ajuste vos cibles nutritionnelles et votre plage de répétitions.
                 </p>
               </div>
@@ -339,12 +360,12 @@ export const OnboardingView: React.FC = () => {
                       className={`p-4 rounded-2xl border text-left transition-colors flex items-start justify-between gap-3 ${
                         active
                           ? 'bg-white text-black border-white'
-                          : 'bg-[#0A0A0A] text-white border-[#1F1F1F] hover:border-[#3F3F46]'
+                          : 'bg-white/[0.04] text-white border-white/[0.07] hover:border-white/20'
                       }`}
                     >
                       <div>
                         <p className="font-display text-base font-bold">{opt.title}</p>
-                        <p className={`text-xs mt-0.5 ${active ? 'text-black/70' : 'text-[#71717A]'}`}>
+                        <p className={`text-xs mt-0.5 ${active ? 'text-black/70' : 'text-[#878787]'}`}>
                           {opt.subtitle}
                         </p>
                       </div>
@@ -359,18 +380,40 @@ export const OnboardingView: React.FC = () => {
           {step === 3 && (
             <div className="space-y-6">
               <div className="space-y-1.5">
+                <h1 className="font-display text-3xl font-bold tracking-tight text-white">Tes sports</h1>
+                <p className="text-sm text-[#878787]">
+                  Sélectionne tout ce que tu pratiques. Active « Suivi » sur les sports pour lesquels tu veux un
+                  programme et une progression : musculation, calisthenics, course, danse… Les autres sont pris en
+                  compte pour doser la fatigue.
+                </p>
+              </div>
+              <SportsEditor value={sports} onChange={setSports} defaultLevel={level} />
+            </div>
+          )}
+
+          {step === 4 && (
+            <div className="space-y-6">
+              <div className="space-y-1.5">
                 <h1 className="font-display text-3xl font-bold tracking-tight text-white">
                   Disponibilités &amp; Matériel
                 </h1>
-                <p className="text-sm text-[#71717A]">
-                  Gemini génère et optimise votre programme selon votre équipement exact et vos articulations.
+                <p className="text-sm text-[#878787]">
+                  Le coach IA construit ton programme selon ton matériel exact, tes sports et tes articulations.
                 </p>
               </div>
 
-              <div className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-5 space-y-5">
+              <div className="rounded-2xl glass p-5 space-y-5">
+                {hasTrackedSports ? (
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[#878787]">Séances suivies par semaine</span>
+                    <span className="font-mono-num text-white font-bold">
+                      {effectiveSessions} (d’après tes sports)
+                    </span>
+                  </div>
+                ) : (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-[#71717A]">Séances par semaine</span>
+                    <span className="text-[#878787]">Séances par semaine</span>
                     <span className="font-mono-num text-white font-bold">
                       {sessionsPerWeek} séances
                     </span>
@@ -384,7 +427,7 @@ export const OnboardingView: React.FC = () => {
                         className={`min-h-[44px] rounded-xl border font-mono-num text-sm font-bold transition-colors ${
                           sessionsPerWeek === n
                             ? 'bg-white text-black border-white'
-                            : 'bg-[#111111] text-[#A1A1AA] border-[#27272A]'
+                            : 'bg-white/[0.06] text-[#A1A1AA] border-white/10'
                         }`}
                       >
                         {n}
@@ -392,10 +435,11 @@ export const OnboardingView: React.FC = () => {
                     ))}
                   </div>
                 </div>
+                )}
 
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-[#71717A]">Durée moyenne par séance</span>
+                    <span className="text-[#878787]">Durée moyenne par séance</span>
                     <span className="font-mono-num text-white font-bold">
                       {sessionDurationMin} min
                     </span>
@@ -409,7 +453,7 @@ export const OnboardingView: React.FC = () => {
                         className={`min-h-[42px] rounded-xl border font-mono-num text-xs font-semibold transition-colors ${
                           sessionDurationMin === min
                             ? 'bg-white text-black border-white'
-                            : 'bg-[#111111] text-[#A1A1AA] border-[#27272A]'
+                            : 'bg-white/[0.06] text-[#A1A1AA] border-white/10'
                         }`}
                       >
                         {min} min
@@ -420,7 +464,7 @@ export const OnboardingView: React.FC = () => {
 
                 {/* Lieu & Matériel précis */}
                 <div className="space-y-3">
-                  <span className="text-xs text-[#71717A] block">Lieu &amp; matériel disponible</span>
+                  <span className="text-xs text-[#878787] block">Lieu &amp; matériel disponible</span>
                   <div className="grid grid-cols-3 gap-2">
                     {(
                       [
@@ -436,7 +480,7 @@ export const OnboardingView: React.FC = () => {
                         className={`min-h-[42px] px-2 rounded-xl border text-xs font-semibold transition-colors ${
                           equipmentMode === opt.id
                             ? 'bg-white text-black border-white'
-                            : 'bg-[#111111] text-[#A1A1AA] border-[#27272A]'
+                            : 'bg-white/[0.06] text-[#A1A1AA] border-white/10'
                         }`}
                       >
                         {opt.label}
@@ -445,12 +489,12 @@ export const OnboardingView: React.FC = () => {
                   </div>
 
                   {equipmentMode === 'home' && (
-                    <div className="p-3.5 rounded-xl bg-[#111111] border border-[#27272A] space-y-3">
+                    <div className="p-3.5 rounded-xl bg-white/[0.06] border border-white/10 space-y-3">
                       <div className="flex items-center justify-between">
                         <span className="text-[11px] font-medium text-white">
                           Sélectionnez votre matériel à la maison
                         </span>
-                        <span className="text-[11px] font-mono-num text-[#71717A]">
+                        <span className="text-[11px] font-mono-num text-[#878787]">
                           {homeItems.length} sélectionné(s)
                         </span>
                       </div>
@@ -466,7 +510,7 @@ export const OnboardingView: React.FC = () => {
                               className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-left text-[11px] font-medium flex items-center justify-between gap-1.5 transition-colors ${
                                 active
                                   ? 'bg-white text-black border-white'
-                                  : 'bg-black text-[#A1A1AA] border-[#27272A] hover:text-white'
+                                  : 'bg-black/40 text-[#A1A1AA] border-white/10 hover:text-white'
                               }`}
                             >
                               <span className="truncate">{item}</span>
@@ -482,14 +526,14 @@ export const OnboardingView: React.FC = () => {
                         onChange={(e) => setCustomEquipment(e.target.value)}
                         placeholder="Autre matériel (ex: gilet lesté, barre EZ)..."
                         maxLength={80}
-                        className="w-full h-10 px-3 rounded-lg bg-black border border-[#27272A] text-xs text-white placeholder-[#71717A] focus:outline-none focus:border-white"
+                        className="w-full h-10 px-3 rounded-lg bg-black/40 border border-white/10 text-xs text-white placeholder-[#878787] focus:outline-none focus:border-white"
                       />
                     </div>
                   )}
                 </div>
 
                 <div className="space-y-2">
-                  <span className="text-xs text-[#71717A] block">Douleurs ou limitations</span>
+                  <span className="text-xs text-[#878787] block">Douleurs ou limitations</span>
                   <div className="flex flex-wrap gap-2">
                     {LIMITATION_TAGS.map((tag) => {
                       const active = selectedLimits.includes(tag);
@@ -501,7 +545,7 @@ export const OnboardingView: React.FC = () => {
                           className={`min-h-[38px] px-3 rounded-xl border text-xs font-medium transition-colors ${
                             active
                               ? 'bg-white text-black border-white'
-                              : 'bg-[#111111] text-[#A1A1AA] border-[#27272A]'
+                              : 'bg-white/[0.06] text-[#A1A1AA] border-white/10'
                           }`}
                         >
                           {tag}
@@ -515,13 +559,13 @@ export const OnboardingView: React.FC = () => {
                     onChange={(e) => setCustomLimitation(e.target.value)}
                     placeholder="Précision éventuelle (ex: tendinite coude)..."
                     maxLength={120}
-                    className="w-full h-10 px-3 rounded-xl bg-[#111111] border border-[#27272A] text-xs text-white placeholder-[#71717A] focus:outline-none focus:border-white"
+                    className="w-full h-10 px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs text-white placeholder-[#878787] focus:outline-none focus:border-white"
                   />
                 </div>
 
                 {/* Target Preview */}
-                <div className="pt-3 border-t border-[#1F1F1F] flex items-center justify-between text-xs gap-2">
-                  <span className="text-[#71717A] shrink-0">Plan calculé</span>
+                <div className="pt-3 border-t border-white/[0.07] flex items-center justify-between text-xs gap-2">
+                  <span className="text-[#878787] shrink-0">Plan calculé</span>
                   <span className="font-mono-num text-white font-semibold truncate">
                     {previewTargets.calorieTarget} kcal · {previewTargets.proteinTarget}g P ·{' '}
                     {(previewTargets.waterTargetMl / 1000).toFixed(2)} L
@@ -538,7 +582,7 @@ export const OnboardingView: React.FC = () => {
             <button
               type="button"
               onClick={() => setStep((s) => s - 1)}
-              className="min-h-[48px] px-4 rounded-xl border border-[#27272A] bg-[#0A0A0A] text-sm font-medium text-white flex items-center gap-2"
+              className="min-h-[48px] px-4 rounded-xl border border-white/10 bg-white/[0.04] text-sm font-medium text-white flex items-center gap-2"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Retour</span>
@@ -547,7 +591,7 @@ export const OnboardingView: React.FC = () => {
             <div />
           )}
 
-          {step < 3 ? (
+          {step < TOTAL_STEPS ? (
             <button
               type="button"
               onClick={() => setStep((s) => s + 1)}
@@ -566,11 +610,11 @@ export const OnboardingView: React.FC = () => {
               {submitting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Optimisation Gemini...</span>
+                  <span>Le coach prépare ton programme…</span>
                 </>
               ) : (
                 <>
-                  <span>Générer avec Gemini</span>
+                  <span>Générer mon programme</span>
                   <Check className="w-4 h-4" />
                 </>
               )}

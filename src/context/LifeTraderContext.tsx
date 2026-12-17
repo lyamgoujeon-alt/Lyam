@@ -1,11 +1,20 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
+  EmailAuthProvider,
   User,
+  createUserWithEmailAndPassword,
   deleteUser,
   onAuthStateChanged,
+  reauthenticateWithCredential,
   reauthenticateWithPopup,
+  reload,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut as firebaseSignOut,
+  updateProfile,
 } from 'firebase/auth';
 import {
   collection,
@@ -26,9 +35,10 @@ import { computeSleepDurationMinutes, createId, toDateKey } from '../lib/date';
 import {
   computePersonalizedTargets,
   generateAdaptedPrograms,
-  generateGeminiPrograms,
   type OnboardingInput,
 } from '../lib/programGenerator';
+import { fetchCoachProgram, saveCoachMeta, type CoachPlanMeta } from '../lib/coach';
+import { loadLocalSports, sanitizeSports, saveLocalSports } from '../lib/sports';
 import type {
   AppTab,
   BodyMetric,
@@ -42,6 +52,7 @@ import type {
   ProgramExercise,
   ProgressPhoto,
   ReminderSettings,
+  SportEntry,
   Task,
   TaskPriority,
   UserProfile,
@@ -57,12 +68,12 @@ interface LifeTraderContextValue {
   authError: string | null;
   activeTab: AppTab;
   setActiveTab: (tab: AppTab) => void;
-  dailySubTab: 'habits_sleep' | 'nutrition';
-  setDailySubTab: (sub: 'habits_sleep' | 'nutrition') => void;
   selectedDate: string;
   setSelectedDate: (dateKey: string) => void;
   pendingProgramToStart: WorkoutProgram | null;
   setPendingProgramToStart: (prog: WorkoutProgram | null) => void;
+  pendingAdaptProgram: WorkoutProgram | null;
+  setPendingAdaptProgram: (prog: WorkoutProgram | null) => void;
   showOnboardingOverride: boolean;
   setShowOnboardingOverride: (val: boolean) => void;
   profile: UserProfile | null;
@@ -76,11 +87,20 @@ interface LifeTraderContextValue {
   goals: Goal[];
   tasks: Task[];
   signInWithGoogle: () => Promise<void>;
+  /** Compte e-mail créé mais pas encore vérifié (l'app reste bloquée tant que l'e-mail n'est pas confirmé). */
+  pendingVerificationEmail: string | null;
+  signUpWithEmail: (firstName: string, email: string, password: string) => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
+  checkEmailVerified: () => Promise<boolean>;
+  clearAuthError: () => void;
   signOut: () => Promise<void>;
   completeOnboarding: (input: OnboardingInput) => Promise<void>;
-  optimizeProgramsWithGemini: (focusNote?: string) => Promise<{ rationale: string; usedAi: boolean }>;
+  regenerateProgramWithCoach: (focusNote?: string) => Promise<CoachPlanMeta | null>;
   updateProfileTargets: (updates: Partial<UserProfile>) => Promise<void>;
   updateReminders: (reminders: ReminderSettings) => Promise<void>;
+  saveSports: (sports: SportEntry[]) => Promise<void>;
   deleteAccount: () => Promise<void>;
   addWater: (dateKey: string, deltaMl: number) => Promise<void>;
   saveSleep: (
@@ -158,13 +178,6 @@ interface LifeTraderContextValue {
 
 const LifeTraderContext = createContext<LifeTraderContextValue | null>(null);
 
-const DEFAULT_HABITS = [
-  { id: 'hab_workout', title: 'Séance ou 10 000 pas', category: 'Sport' },
-  { id: 'hab_protein', title: 'Objectif protéines atteint', category: 'Nutrition' },
-  { id: 'hab_read', title: 'Lecture 20 minutes', category: 'Focus' },
-  { id: 'hab_nosugar', title: 'Zéro sucre ajouté', category: 'Santé' },
-];
-
 const DEFAULT_REMINDERS: ReminderSettings = {
   hydrationEnabled: true,
   hydrationIntervalHours: 2,
@@ -182,15 +195,42 @@ function timestampMillis(value: unknown): number {
   return Date.now();
 }
 
+function authErrorCode(err: unknown): string {
+  return err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
+}
+
+const AUTH_ERRORS: Record<string, string> = {
+  'auth/email-already-in-use': 'Un compte existe déjà avec cet e-mail. Connecte-toi (ou utilise Google si tu l’as créé avec).',
+  'auth/invalid-email': 'Adresse e-mail invalide.',
+  'auth/weak-password': 'Mot de passe trop faible : 8 caractères minimum.',
+  'auth/password-does-not-meet-requirements': 'Mot de passe trop faible : 8 caractères minimum.',
+  'auth/invalid-credential': 'E-mail ou mot de passe incorrect.',
+  'auth/wrong-password': 'E-mail ou mot de passe incorrect.',
+  'auth/user-not-found': 'Aucun compte avec cet e-mail.',
+  'auth/user-disabled': 'Ce compte a été désactivé.',
+  'auth/too-many-requests': 'Trop de tentatives. Patiente quelques minutes avant de réessayer.',
+  'auth/network-request-failed': 'Connexion impossible. Vérifie ta connexion internet.',
+  'auth/operation-not-allowed': 'Ce mode de connexion n’est pas activé pour le moment.',
+  'auth/unauthorized-domain': 'Ce site n’est pas encore autorisé pour la connexion (domaine à ajouter dans Firebase).',
+  'auth/popup-blocked': 'La fenêtre de connexion a été bloquée par le navigateur.',
+};
+
+function authErrorMessage(err: unknown): string {
+  const code = authErrorCode(err);
+  if (AUTH_ERRORS[code]) return AUTH_ERRORS[code];
+  return err instanceof Error ? err.message : 'Erreur de connexion.';
+}
+
 export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [dataReady, setDataReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [pendingUser, setPendingUser] = useState<User | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
-  const [dailySubTab, setDailySubTab] = useState<'habits_sleep' | 'nutrition'>('habits_sleep');
   const [selectedDate, setSelectedDate] = useState<string>(() => toDateKey());
   const [pendingProgramToStart, setPendingProgramToStart] = useState<WorkoutProgram | null>(null);
+  const [pendingAdaptProgram, setPendingAdaptProgram] = useState<WorkoutProgram | null>(null);
   const [showOnboardingOverride, setShowOnboardingOverride] = useState(false);
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -237,19 +277,6 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         };
         await setDoc(userRef, defaultProfile);
 
-        const batch = writeBatch(db);
-        for (const hab of DEFAULT_HABITS) {
-          const habRef = doc(db, 'users', firebaseUser.uid, 'habits', hab.id);
-          batch.set(habRef, {
-            userId: firebaseUser.uid,
-            title: hab.title,
-            category: hab.category,
-            archived: false,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-        await batch.commit();
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `users/${firebaseUser.uid}`);
@@ -258,8 +285,18 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
-      setUser(nextUser);
       setAuthError(null);
+      // Les règles Firestore exigent un e-mail vérifié : un compte e-mail non confirmé
+      // reste sur l'écran de vérification, sans charger de données.
+      if (nextUser && !nextUser.emailVerified) {
+        setPendingUser(nextUser);
+        setUser(null);
+        setDataReady(false);
+        setAuthLoading(false);
+        return;
+      }
+      setPendingUser(null);
+      setUser(nextUser);
       if (!nextUser) {
         setProfile(null);
         setPrograms([]);
@@ -318,6 +355,7 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             waterTargetMl: Number(data.waterTargetMl || 2500),
             sleepTargetHours: Number(data.sleepTargetHours || 8),
             reminders: data.reminders || DEFAULT_REMINDERS,
+            sports: Array.isArray(data.sports) ? data.sports : loadLocalSports(uid) || [],
             createdAt: data.createdAt,
             updatedAt: data.updatedAt,
           });
@@ -464,11 +502,92 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Connexion annulée');
+      const code = authErrorCode(err);
+      // Navigateurs intégrés (Instagram, TikTok…) ou pop-up bloquée : on passe par une redirection.
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr) {
+          setAuthError(authErrorMessage(redirectErr));
+          return;
+        }
+      }
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
+      setAuthError(authErrorMessage(err));
     }
   };
 
+  const signUpWithEmail = async (firstName: string, email: string, password: string) => {
+    setAuthError(null);
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      const name = firstName.trim().slice(0, 60);
+      if (name) await updateProfile(cred.user, { displayName: name });
+      auth.languageCode = 'fr';
+      await sendEmailVerification(cred.user);
+    } catch (err) {
+      setAuthError(authErrorMessage(err));
+      throw err;
+    }
+  };
+
+  const signInWithEmail = async (email: string, password: string) => {
+    setAuthError(null);
+    try {
+      await signInWithEmailAndPassword(auth, email.trim(), password);
+    } catch (err) {
+      setAuthError(authErrorMessage(err));
+      throw err;
+    }
+  };
+
+  const resetPassword = async (email: string) => {
+    setAuthError(null);
+    try {
+      auth.languageCode = 'fr';
+      await sendPasswordResetEmail(auth, email.trim());
+    } catch (err) {
+      setAuthError(authErrorMessage(err));
+      throw err;
+    }
+  };
+
+  const resendVerificationEmail = async () => {
+    if (!pendingUser) return;
+    setAuthError(null);
+    try {
+      auth.languageCode = 'fr';
+      await sendEmailVerification(pendingUser);
+    } catch (err) {
+      setAuthError(authErrorMessage(err));
+      throw err;
+    }
+  };
+
+  /** Recharge le compte ; si l'e-mail est confirmé, ouvre l'app. */
+  const checkEmailVerified = async () => {
+    if (!pendingUser) return false;
+    setAuthError(null);
+    await reload(pendingUser);
+    if (!pendingUser.emailVerified) return false;
+    await pendingUser.getIdToken(true); // nouveau jeton avec email_verified = true
+    const verified = pendingUser;
+    setAuthLoading(true);
+    setPendingUser(null);
+    setUser(verified);
+    try {
+      await ensureUserBootstrapped(verified);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Erreur d’initialisation');
+    } finally {
+      setAuthLoading(false);
+    }
+    return true;
+  };
+
   const signOut = async () => {
+    setPendingUser(null);
     await firebaseSignOut(auth);
   };
 
@@ -485,16 +604,16 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     let adaptedPrograms = generateAdaptedPrograms(normalizedInput);
     try {
-      const geminiResult = await generateGeminiPrograms(normalizedInput, {
-        recentWorkouts: workouts,
-      });
-      if (geminiResult.programs.length > 0) {
-        adaptedPrograms = geminiResult.programs;
+      const coachResult = await fetchCoachProgram(normalizedInput, { recentWorkouts: workouts });
+      if (coachResult.programs.length > 0) {
+        adaptedPrograms = coachResult.programs;
+        saveCoachMeta(user.uid, coachResult.meta);
       }
     } catch {
-      // Fallback to deterministic generator if Gemini is unavailable or offline
+      // Coach IA indisponible (clé absente, hors ligne) : générateur local de secours
     }
 
+    if (input.sports) await saveSports(input.sports);
     const cleanFirst = input.firstName.trim().slice(0, 60) || 'Athlète';
     const path = `users/${user.uid}`;
 
@@ -557,22 +676,6 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         updatedAt: serverTimestamp(),
       });
 
-      // Seed initial automatic goal if none exist
-      if (goals.length === 0) {
-        const goalId = createId('goal');
-        batch.set(doc(db, 'users', user.uid, 'goals', goalId), {
-          userId: user.uid,
-          title: 'Séances complétées ce mois',
-          currentValue: 0,
-          targetValue: input.sessionsPerWeek * 4,
-          unit: 'séances',
-          autoMetric: 'workouts_count',
-          completed: false,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
       await batch.commit();
       setShowOnboardingOverride(false);
     } catch (error) {
@@ -580,12 +683,8 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
-  const optimizeProgramsWithGemini = async (
-    focusNote?: string
-  ): Promise<{ rationale: string; usedAi: boolean }> => {
-    if (!user || !profile) {
-      return { rationale: 'Profil utilisateur requis.', usedAi: false };
-    }
+  const regenerateProgramWithCoach = async (focusNote?: string): Promise<CoachPlanMeta | null> => {
+    if (!user || !profile) return null;
     const input: OnboardingInput = {
       firstName: profile.firstName,
       age: profile.age,
@@ -597,12 +696,11 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       sessionDurationMin: profile.sessionDurationMin,
       equipment: profile.equipment,
       limitations: profile.limitations,
+      sports: profile.sports,
     };
 
-    const result = await generateGeminiPrograms(input, {
-      focusNote,
-      recentWorkouts: workouts,
-    });
+    // Les erreurs du coach remontent à l'interface (message affiché à l'utilisateur)
+    const result = await fetchCoachProgram(input, { focusNote, recentWorkouts: workouts });
 
     const path = `users/${user.uid}/programs`;
     try {
@@ -623,9 +721,11 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         });
       }
       await batch.commit();
-      return { rationale: result.rationale, usedAi: true };
+      saveCoachMeta(user.uid, result.meta);
+      return result.meta;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
+      return null;
     }
   };
 
@@ -665,6 +765,22 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     await updateProfileTargets({ reminders });
   };
 
+  /**
+   * Enregistre la liste des sports. Copie locale systématique ; si les règles Firestore
+   * déployées n'acceptent pas encore le champ `sports`, l'app continue avec la copie locale.
+   */
+  const saveSports = async (sports: SportEntry[]) => {
+    if (!user) return;
+    const clean = sanitizeSports(sports);
+    saveLocalSports(user.uid, clean);
+    setProfile((prev) => (prev ? { ...prev, sports: clean } : prev));
+    try {
+      await updateDoc(doc(db, 'users', user.uid), { sports: clean, updatedAt: serverTimestamp() });
+    } catch (error) {
+      console.warn('Sports enregistrés localement (règles Firestore à déployer) :', error);
+    }
+  };
+
   const deleteAccount = async () => {
     const currentUser = auth.currentUser;
     if (!currentUser) return;
@@ -702,7 +818,17 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           'code' in authErr &&
           (authErr as { code: string }).code === 'auth/requires-recent-login'
         ) {
-          await reauthenticateWithPopup(currentUser, googleProvider);
+          const usesPassword = currentUser.providerData.some((p) => p.providerId === 'password');
+          if (usesPassword && currentUser.email) {
+            const password = window.prompt('Pour confirmer la suppression, saisis ton mot de passe :');
+            if (!password) throw authErr;
+            await reauthenticateWithCredential(
+              currentUser,
+              EmailAuthProvider.credential(currentUser.email, password)
+            );
+          } else {
+            await reauthenticateWithPopup(currentUser, googleProvider);
+          }
           await deleteUser(currentUser);
         } else {
           throw authErr;
@@ -1207,12 +1333,12 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         authError,
         activeTab,
         setActiveTab,
-        dailySubTab,
-        setDailySubTab,
         selectedDate,
         setSelectedDate,
         pendingProgramToStart,
         setPendingProgramToStart,
+        pendingAdaptProgram,
+        setPendingAdaptProgram,
         showOnboardingOverride,
         setShowOnboardingOverride,
         profile,
@@ -1226,11 +1352,19 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         goals,
         tasks,
         signInWithGoogle,
+        pendingVerificationEmail: pendingUser?.email || null,
+        signUpWithEmail,
+        signInWithEmail,
+        resetPassword,
+        resendVerificationEmail,
+        checkEmailVerified,
+        clearAuthError: () => setAuthError(null),
         signOut,
         completeOnboarding,
-        optimizeProgramsWithGemini,
+        regenerateProgramWithCoach,
         updateProfileTargets,
         updateReminders,
+        saveSports,
         deleteAccount,
         addWater,
         saveSleep,
