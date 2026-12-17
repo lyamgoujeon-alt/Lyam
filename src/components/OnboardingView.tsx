@@ -5,6 +5,7 @@ import { DaysPicker } from './DaysPicker';
 import { trackedSessionsPerWeek } from '../lib/sports';
 import { useLifeTrader } from '../context/LifeTraderContext';
 import { computePersonalizedTargets } from '../lib/programGenerator';
+import { loadCoachNote } from '../lib/coach';
 import { BrandLogo } from './BrandLogo';
 import type { FitnessLevel, PrimaryGoal, SportEntry } from '../types';
 
@@ -77,8 +78,9 @@ function parseInitialEquipment(raw?: string): {
 const TOTAL_STEPS = 4;
 
 export const OnboardingView: React.FC = () => {
-  const { profile, programs, completeOnboarding, setShowOnboardingOverride } = useLifeTrader();
+  const { user, profile, programs, completeOnboarding, setShowOnboardingOverride } = useLifeTrader();
   const hasProgram = programs.length > 0;
+  const [coachNote, setCoachNote] = useState(() => (user ? loadCoachNote(user.uid) : ''));
   const [programMode, setProgramMode] = useState<'ai' | 'manual' | 'keep'>(
     profile?.onboardingCompleted && programs.length > 0 ? 'keep' : 'ai'
   );
@@ -214,7 +216,7 @@ export const OnboardingView: React.FC = () => {
         limitations: combinedLimitations,
         sports,
         trainingDays,
-      }, programMode);
+      }, programMode, programMode === 'ai' ? coachNote : undefined);
     } finally {
       setSubmitting(false);
     }
@@ -619,7 +621,28 @@ export const OnboardingView: React.FC = () => {
                       </button>
                     );
                   })}
-                  {hasProgram && programMode !== 'keep' && (
+                  {programMode === 'ai' && (
+                    <div className="space-y-1.5 pt-1">
+                      <span className="text-xs text-[#878787] block">Une demande particulière pour le coach ? (optionnel)</span>
+                      <textarea
+                        value={coachNote}
+                        onChange={(e) => setCoachNote(e.target.value)}
+                        maxLength={1000}
+                        rows={4}
+                        placeholder="Ex : pas de charge sur les jambes à cause des genoux, bien travailler les abdos et le bas du dos, course le mardi avec les jambes…"
+                        className="w-full px-3 py-2 rounded-xl bg-white/[0.06] border border-white/10 text-xs text-white placeholder-[#878787] focus:outline-none focus:border-white resize-y"
+                      />
+                      <p className="text-[11px] text-[#878787]">
+                        Plus tu es précis, meilleur sera le programme. Cette demande est gardée pour les prochaines générations.
+                      </p>
+                    </div>
+                  )}
+                  {hasProgram && programMode === 'ai' && (
+                    <p className="text-[11px] text-amber-200/80">
+                      Ton programme actuel sera remplacé si le coach réussit (sinon il est conservé).
+                    </p>
+                  )}
+                  {hasProgram && programMode === 'manual' && (
                     <p className="text-[11px] text-amber-200/80">Ton programme actuel sera remplacé.</p>
                   )}
                 </div>

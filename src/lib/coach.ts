@@ -45,6 +45,53 @@ export const BLOCK_WEEKS = 6;
 
 /* ------------------------------------------------------------------ */
 
+type CoachBody = Record<string, unknown> & { error?: string; jobId?: string; status?: string; result?: unknown };
+
+async function readJSON(response: Response): Promise<CoachBody | null> {
+  const text = await response.text().catch(() => '');
+  try {
+    return JSON.parse(text.trim()) as CoachBody;
+  } catch {
+    return null;
+  }
+}
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const JOB_MAX_MS = 5 * 60 * 1000;
+
+/**
+ * Le serveur lance la génération en arrière-plan et renvoie un jobId ;
+ * on vient chercher le résultat toutes les 3 s (chaque requête est courte).
+ */
+async function pollJob<T>(jobId: string): Promise<T> {
+  const started = Date.now();
+  let networkErrors = 0;
+  while (Date.now() - started < JOB_MAX_MS) {
+    await wait(3000);
+    let response: Response;
+    try {
+      response = await fetch(`/api/coach/job/${encodeURIComponent(jobId)}`, {
+        headers: await apiHeaders(),
+        cache: 'no-store',
+      });
+    } catch {
+      if (++networkErrors >= 5) throw new Error('Connexion perdue pendant la génération. Vérifie ta connexion internet.');
+      continue;
+    }
+    const data = await readJSON(response);
+    if (!data) {
+      if (++networkErrors >= 5) throw new Error(`Le coach IA ne répond plus (erreur ${response.status}). Réessaie.`);
+      continue;
+    }
+    networkErrors = 0;
+    if (!response.ok) throw new Error(data.error || `Le coach IA est indisponible (erreur ${response.status}).`);
+    if (data.status === 'pending') continue;
+    if (data.status === 'done') return data.result as T;
+    throw new Error(data.error || 'Le coach IA a rencontré une erreur. Réessaie.');
+  }
+  throw new Error('Le coach IA a mis plus de 5 minutes à répondre. Réessaie.');
+}
+
 async function postJSON<T>(url: string, body: unknown): Promise<T> {
   let response: Response;
   try {
@@ -56,26 +103,15 @@ async function postJSON<T>(url: string, body: unknown): Promise<T> {
   } catch {
     throw new Error('Connexion impossible. Vérifie ta connexion internet.');
   }
-  const text = await response.text().catch(() => '');
-  let data: (T & { error?: string }) | null = null;
-  try {
-    data = JSON.parse(text.trim()) as T & { error?: string };
-  } catch {
-    data = null;
-  }
+  const data = await readJSON(response);
   if (!data) {
-    // Réponse non JSON : délai dépassé ou page d'erreur de l'hébergement
-    throw new Error(
-      response.status === 504 || response.status === 502
-        ? `Le coach IA a mis trop de temps à répondre (erreur ${response.status}). Réessaie.`
-        : `Le coach IA est indisponible (erreur ${response.status}). Réessaie dans un instant.`
-    );
+    throw new Error(`Le coach IA est indisponible (erreur ${response.status}). Réessaie dans un instant.`);
   }
-  // Les routes du coach répondent 200 puis transmettent l'erreur éventuelle dans le corps
   if (!response.ok || data.error) {
     throw new Error(data.error || `Le coach IA est indisponible (erreur ${response.status}).`);
   }
-  return data;
+  if (typeof data.jobId === 'string') return pollJob<T>(data.jobId);
+  return data as unknown as T;
 }
 
 export function summarizeWorkouts(workouts: WorkoutSession[], limit = 10) {
@@ -263,6 +299,27 @@ export function loadCoachError(uid: string): string | null {
     return localStorage.getItem(errorKey(uid));
   } catch {
     return null;
+  }
+}
+
+const noteKey = (uid: string) => `lifetracker_coach_note_${uid}`;
+
+/** Dernière demande particulière envoyée au coach : réutilisée à chaque nouvelle génération. */
+export function loadCoachNote(uid: string): string {
+  try {
+    return localStorage.getItem(noteKey(uid)) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveCoachNote(uid: string, note: string) {
+  try {
+    const clean = note.trim().slice(0, 1000);
+    if (clean) localStorage.setItem(noteKey(uid), clean);
+    else localStorage.removeItem(noteKey(uid));
+  } catch {
+    // stockage indisponible : ignoré
   }
 }
 

@@ -58,7 +58,8 @@ function refund(uid: string, kind: LimitKind) {
   if (used > 0) usage.set(key, used - 1);
 }
 
-export function requireUser(kind: LimitKind) {
+/** kind = null : authentification seule, sans décompte (ex : suivi d'une tâche du coach). */
+export function requireUser(kind: LimitKind | null) {
   return async (req: Request, res: Response, next: NextFunction) => {
     const header = req.headers.authorization || '';
     const token = header.startsWith('Bearer ') ? header.slice(7) : '';
@@ -83,6 +84,11 @@ export function requireUser(kind: LimitKind) {
     }
     if (!uid) {
       res.status(401).json({ error: 'Connecte-toi pour utiliser les fonctions IA.' });
+      return;
+    }
+    res.locals.uid = uid;
+    if (kind === null) {
+      next();
       return;
     }
     // Un appel qui échoue est "remboursé" : seules les réussites comptent dans la limite du jour.

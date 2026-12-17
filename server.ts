@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ApiError, GoogleGenAI, Type } from '@google/genai';
@@ -294,43 +295,77 @@ async function startServer() {
   });
 
   /**
-   * Les générations du coach peuvent durer plus d'une minute. Pour éviter qu'un proxy coupe
-   * la connexion faute d'activité, on répond tout de suite (200) et on envoie un espace
-   * toutes les 5 s ; le JSON final arrive à la fin (les espaces en tête sont ignorés par JSON.parse).
-   * En cas d'erreur, le corps contient { error, code, status }.
+   * Les générations du coach peuvent durer plus d'une minute (nouveaux essais, modèle de secours,
+   * correction). L'hébergement coupe les requêtes longues : on lance donc une tâche en arrière-plan,
+   * on répond tout de suite avec son id, et le navigateur vient chercher le résultat toutes les
+   * quelques secondes (/api/coach/job/:id). Chaque requête reste ainsi très courte.
    */
-  const streamCoach = async (res: express.Response, label: string, work: () => Promise<unknown>) => {
-    res.status(200);
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('X-Accel-Buffering', 'no');
-    res.flushHeaders();
-    const keepAlive = setInterval(() => res.write(' '), 5000);
-    const started = Date.now();
-    try {
-      const result = await work();
-      console.log(`${label} OK en ${Math.round((Date.now() - started) / 1000)} s`);
-      res.end(JSON.stringify(result));
-    } catch (error) {
-      console.error(`${label} échec après ${Math.round((Date.now() - started) / 1000)} s :`, error);
-      res.locals.refundQuota?.();
-      const captured = { status: 500, body: {} as Record<string, unknown> };
-      const fake = {
-        status(code: number) {
-          captured.status = code;
-          return fake;
-        },
-        json(body: Record<string, unknown>) {
-          captured.body = body;
-          return fake;
-        },
-      };
-      coachError(fake as unknown as express.Response, error, label);
-      res.end(JSON.stringify({ ...captured.body, status: captured.status }));
-    } finally {
-      clearInterval(keepAlive);
-    }
+  type CoachJob = {
+    uid: string;
+    label: string;
+    started: number;
+    status: 'pending' | 'done' | 'error';
+    result?: unknown;
+    error?: Record<string, unknown>;
   };
+  const coachJobs = new Map<string, CoachJob>();
+  const JOB_TTL_MS = 15 * 60 * 1000;
+  setInterval(() => {
+    const now = Date.now();
+    for (const [id, job] of coachJobs) if (now - job.started > JOB_TTL_MS) coachJobs.delete(id);
+  }, 60 * 1000).unref();
+
+  const startCoachJob = (res: express.Response, label: string, work: () => Promise<unknown>) => {
+    const id = crypto.randomUUID();
+    const job: CoachJob = { uid: String(res.locals.uid || ''), label, started: Date.now(), status: 'pending' };
+    coachJobs.set(id, job);
+    const refund = res.locals.refundQuota as (() => void) | undefined;
+    res.status(202).json({ jobId: id });
+
+    work()
+      .then((result) => {
+        console.log(`${label} OK en ${Math.round((Date.now() - job.started) / 1000)} s`);
+        job.result = result;
+        job.status = 'done';
+      })
+      .catch((error) => {
+        console.error(`${label} échec après ${Math.round((Date.now() - job.started) / 1000)} s`);
+        refund?.();
+        const captured = { status: 500, body: {} as Record<string, unknown> };
+        const fake = {
+          status(code: number) {
+            captured.status = code;
+            return fake;
+          },
+          json(body: Record<string, unknown>) {
+            captured.body = body;
+            return fake;
+          },
+        };
+        coachError(fake as unknown as express.Response, error, label);
+        job.error = { ...captured.body, httpStatus: captured.status };
+        job.status = 'error';
+      });
+  };
+
+  app.get('/api/coach/job/:id', requireUser(null), (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const job = coachJobs.get(String(req.params.id));
+    if (!job || job.uid !== res.locals.uid) {
+      res.status(404).json({
+        error: 'La génération a été interrompue côté serveur (redémarrage). Relance-la.',
+        code: 'job_lost',
+      });
+      return;
+    }
+    if (job.status === 'pending') {
+      res.json({ status: 'pending', elapsed: Math.round((Date.now() - job.started) / 1000) });
+      return;
+    }
+    coachJobs.delete(String(req.params.id));
+    if (job.status === 'done') res.json({ status: 'done', result: job.result });
+    else res.json({ status: 'error', ...job.error });
+  });
 
   const coachError = (res: express.Response, error: unknown, label: string) => {
     console.error(`${label}:`, error);
@@ -372,7 +407,7 @@ async function startServer() {
       focusNote?: string;
       recentWorkouts?: RecentWorkout[];
     };
-    await streamCoach(res, 'Génération du programme', () =>
+    startCoachJob(res, 'Génération du programme', () =>
       generateProgram({
         profile: body.profile || {},
         focusNote: body.focusNote,
@@ -398,7 +433,7 @@ async function startServer() {
         return;
       }
       const planned = body.plannedSession;
-      await streamCoach(res, 'Séance alternative', () => adaptSession({
+      startCoachJob(res, 'Séance alternative', () => adaptSession({
         profile: body.profile || {},
         reason: String(body.reason || 'other'),
         details: body.details,
