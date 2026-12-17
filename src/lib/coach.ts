@@ -82,7 +82,7 @@ export function summarizeWorkouts(workouts: WorkoutSession[], limit = 10) {
 function profilePayload(p: Pick<
   UserProfile,
   'age' | 'weightKg' | 'heightCm' | 'level' | 'primaryGoal' | 'sessionsPerWeek' | 'sessionDurationMin' | 'equipment' | 'limitations'
-> & { sports?: UserProfile['sports'] }) {
+> & { sports?: UserProfile['sports']; trainingDays?: number[] }) {
   return {
     age: p.age,
     weightKg: p.weightKg,
@@ -101,6 +101,7 @@ function profilePayload(p: Pick<
       level: s.level,
       goal: s.goal,
     })),
+    trainingDays: p.trainingDays || [],
   };
 }
 
@@ -219,6 +220,27 @@ export function loadCoachMeta(uid: string): CoachPlanMeta | null {
 }
 
 const errorKey = (uid: string) => `lifetracker_coach_error_${uid}`;
+const modeKey = (uid: string) => `lifetracker_program_mode_${uid}`;
+
+/** 'manual' = programme créé ou modifié par l'utilisateur lui-même. */
+export type ProgramMode = 'ai' | 'manual';
+
+export function loadProgramMode(uid: string): ProgramMode | null {
+  try {
+    const v = localStorage.getItem(modeKey(uid));
+    return v === 'ai' || v === 'manual' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveProgramMode(uid: string, mode: ProgramMode) {
+  try {
+    localStorage.setItem(modeKey(uid), mode);
+  } catch {
+    // stockage indisponible : ignoré
+  }
+}
 
 /** Dernière erreur du coach (programme de secours affiché à la place). */
 export function loadCoachError(uid: string): string | null {
@@ -240,6 +262,7 @@ export function saveCoachError(uid: string, message: string | null) {
 
 export function saveCoachMeta(uid: string, meta: CoachPlanMeta) {
   saveCoachError(uid, null);
+  saveProgramMode(uid, 'ai');
   try {
     localStorage.setItem(metaKey(uid), JSON.stringify(meta));
   } catch {

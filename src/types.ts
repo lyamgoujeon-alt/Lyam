@@ -63,6 +63,8 @@ export interface UserProfile {
   sleepTargetHours: number;
   reminders: ReminderSettings;
   sports?: SportEntry[];
+  /** Jours où l'utilisateur peut s'entraîner (0 = lundi … 6 = dimanche). Vide = tous. */
+  trainingDays?: number[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }

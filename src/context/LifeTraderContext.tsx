@@ -37,8 +37,15 @@ import {
   generateAdaptedPrograms,
   type OnboardingInput,
 } from '../lib/programGenerator';
-import { fetchCoachProgram, saveCoachError, saveCoachMeta, type CoachPlanMeta } from '../lib/coach';
-import { loadLocalSports, sanitizeSports, saveLocalSports } from '../lib/sports';
+import { fetchCoachProgram, saveCoachError, saveCoachMeta, saveProgramMode, type CoachPlanMeta } from '../lib/coach';
+import {
+  loadLocalSports,
+  loadLocalTrainingDays,
+  sanitizeSports,
+  sanitizeTrainingDays,
+  saveLocalSports,
+  saveLocalTrainingDays,
+} from '../lib/sports';
 import type {
   AppTab,
   BodyMetric,
@@ -96,11 +103,13 @@ interface LifeTraderContextValue {
   checkEmailVerified: () => Promise<boolean>;
   clearAuthError: () => void;
   signOut: () => Promise<void>;
-  completeOnboarding: (input: OnboardingInput) => Promise<void>;
-  regenerateProgramWithCoach: (focusNote?: string) => Promise<CoachPlanMeta | null>;
+  /** programMode : 'ai' = généré par le coach, 'manual' = l'utilisateur crée lui-même ses séances, 'keep' = garder le programme actuel. */
+  completeOnboarding: (input: OnboardingInput, programMode?: 'ai' | 'manual' | 'keep') => Promise<void>;
+  regenerateProgramWithCoach: (focusNote?: string, trainingDays?: number[]) => Promise<CoachPlanMeta | null>;
   updateProfileTargets: (updates: Partial<UserProfile>) => Promise<void>;
   updateReminders: (reminders: ReminderSettings) => Promise<void>;
   saveSports: (sports: SportEntry[]) => Promise<void>;
+  saveTrainingDays: (days: number[]) => Promise<void>;
   deleteAccount: () => Promise<void>;
   addWater: (dateKey: string, deltaMl: number) => Promise<void>;
   saveSleep: (
@@ -121,6 +130,12 @@ interface LifeTraderContextValue {
     exercises: ProgramExercise[]
   ) => Promise<void>;
   deleteProgram: (programId: string) => Promise<void>;
+  updateProgram: (
+    programId: string,
+    data: { name: string; subtitle: string; dayLabel: string; exercises: ProgramExercise[] }
+  ) => Promise<void>;
+  /** Supprime toutes les séances du programme (pour repartir de zéro). */
+  clearPrograms: () => Promise<void>;
   saveWorkoutSession: (payload: {
     programId: string;
     programName: string;
@@ -356,6 +371,9 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             sleepTargetHours: Number(data.sleepTargetHours || 8),
             reminders: data.reminders || DEFAULT_REMINDERS,
             sports: Array.isArray(data.sports) ? data.sports : loadLocalSports(uid) || [],
+            trainingDays: Array.isArray(data.trainingDays)
+              ? sanitizeTrainingDays(data.trainingDays)
+              : loadLocalTrainingDays(uid) || [],
             createdAt: data.createdAt,
             updatedAt: data.updatedAt,
           });
@@ -591,7 +609,7 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     await firebaseSignOut(auth);
   };
 
-  const completeOnboarding = async (input: OnboardingInput) => {
+  const completeOnboarding = async (input: OnboardingInput, programMode: 'ai' | 'manual' | 'keep' = 'ai') => {
     if (!user || !profile) return;
     const targets = computePersonalizedTargets(input);
     const cleanEquipment = input.equipment.trim().slice(0, 240) || 'Salle complète';
@@ -602,8 +620,9 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       limitations: cleanLimitations,
     };
 
-    let adaptedPrograms = generateAdaptedPrograms(normalizedInput);
-    try {
+    let adaptedPrograms = programMode === 'ai' ? generateAdaptedPrograms(normalizedInput) : [];
+    if (programMode === 'manual') saveProgramMode(user.uid, 'manual');
+    if (programMode === 'ai') try {
       const coachResult = await fetchCoachProgram(normalizedInput, { recentWorkouts: workouts });
       if (coachResult.programs.length > 0) {
         adaptedPrograms = coachResult.programs;
@@ -616,6 +635,7 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
 
     if (input.sports) await saveSports(input.sports);
+    if (input.trainingDays) await saveTrainingDays(input.trainingDays);
     const cleanFirst = input.firstName.trim().slice(0, 60) || 'Athlète';
     const path = `users/${user.uid}`;
 
@@ -645,9 +665,11 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
 
       const batch = writeBatch(db);
-      // Remove existing programs when generating fresh split
-      for (const existingProg of programs) {
-        batch.delete(doc(db, 'users', user.uid, 'programs', existingProg.id));
+      // Nouveau programme (IA ou page blanche) : on remplace l'ancien ; 'keep' le conserve
+      if (programMode !== 'keep') {
+        for (const existingProg of programs) {
+          batch.delete(doc(db, 'users', user.uid, 'programs', existingProg.id));
+        }
       }
       for (const prog of adaptedPrograms) {
         batch.set(doc(db, 'users', user.uid, 'programs', prog.id), {
@@ -685,7 +707,10 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
-  const regenerateProgramWithCoach = async (focusNote?: string): Promise<CoachPlanMeta | null> => {
+  const regenerateProgramWithCoach = async (
+    focusNote?: string,
+    trainingDays?: number[]
+  ): Promise<CoachPlanMeta | null> => {
     if (!user || !profile) return null;
     const input: OnboardingInput = {
       firstName: profile.firstName,
@@ -699,6 +724,7 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       equipment: profile.equipment,
       limitations: profile.limitations,
       sports: profile.sports,
+      trainingDays: trainingDays ?? profile.trainingDays,
     };
 
     // Les erreurs du coach remontent à l'interface (message affiché à l'utilisateur)
@@ -780,6 +806,18 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       await updateDoc(doc(db, 'users', user.uid), { sports: clean, updatedAt: serverTimestamp() });
     } catch (error) {
       console.warn('Sports enregistrés localement (règles Firestore à déployer) :', error);
+    }
+  };
+
+  const saveTrainingDays = async (days: number[]) => {
+    if (!user) return;
+    const clean = sanitizeTrainingDays(days);
+    saveLocalTrainingDays(user.uid, clean);
+    setProfile((prev) => (prev ? { ...prev, trainingDays: clean } : prev));
+    try {
+      await updateDoc(doc(db, 'users', user.uid), { trainingDays: clean, updatedAt: serverTimestamp() });
+    } catch (error) {
+      console.warn('Jours enregistrés localement (règles Firestore à déployer) :', error);
     }
   };
 
@@ -1021,6 +1059,36 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  };
+
+  const updateProgram = async (
+    programId: string,
+    data: { name: string; subtitle: string; dayLabel: string; exercises: ProgramExercise[] }
+  ) => {
+    if (!user) return;
+    const path = `users/${user.uid}/programs/${programId}`;
+    try {
+      await updateDoc(doc(db, 'users', user.uid, 'programs', programId), {
+        name: data.name.trim().slice(0, 80) || 'Séance',
+        subtitle: data.subtitle.trim().slice(0, 120),
+        dayLabel: data.dayLabel.trim().slice(0, 40),
+        exercises: data.exercises.slice(0, 25),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  };
+
+  const clearPrograms = async () => {
+    if (!user || programs.length === 0) return;
+    const batch = writeBatch(db);
+    for (const p of programs) batch.delete(doc(db, 'users', user.uid, 'programs', p.id));
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `users/${user.uid}/programs`);
     }
   };
 
@@ -1367,6 +1435,7 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         updateProfileTargets,
         updateReminders,
         saveSports,
+        saveTrainingDays,
         deleteAccount,
         addWater,
         saveSleep,
@@ -1376,6 +1445,8 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         incrementPomodoro,
         addProgram,
         deleteProgram,
+        updateProgram,
+        clearPrograms,
         saveWorkoutSession,
         deleteWorkoutSession,
         addMeal,
