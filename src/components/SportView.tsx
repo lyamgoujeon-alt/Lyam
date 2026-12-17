@@ -31,6 +31,7 @@ import {
   fetchAdaptedSession,
   loadCoachError,
   loadCoachNote,
+  humanizeFocus,
   loadCoachMeta,
   loadProgramMode,
   saveProgramMode,
@@ -1301,7 +1302,7 @@ export const SportView: React.FC = () => {
                       </div>
                       <h3 className="font-display text-lg font-bold text-white truncate">{program.name}</h3>
                       <p className="text-xs text-[#a1a1a1] truncate">
-                        {program.subtitle} · {program.exercises.length} exos · {totalSets} séries
+                        {humanizeFocus(program.subtitle)} · {program.exercises.length} exos · {totalSets} séries
                       </p>
                     </div>
                     {open ? (
