@@ -34,10 +34,17 @@ import { auth, db, googleProvider, handleFirestoreError, OperationType } from '.
 import { computeSleepDurationMinutes, createId, toDateKey } from '../lib/date';
 import {
   computePersonalizedTargets,
-  generateAdaptedPrograms,
+  type GeneratedProgramTemplate,
   type OnboardingInput,
 } from '../lib/programGenerator';
-import { fetchCoachProgram, saveCoachError, saveCoachMeta, saveProgramMode, type CoachPlanMeta } from '../lib/coach';
+import {
+  fetchCoachProgram,
+  saveCoachError,
+  saveCoachMeta,
+  saveCoachNote,
+  saveProgramMode,
+  type CoachPlanMeta,
+} from '../lib/coach';
 import {
   loadLocalSports,
   loadLocalTrainingDays,
@@ -104,7 +111,12 @@ interface LifeTraderContextValue {
   clearAuthError: () => void;
   signOut: () => Promise<void>;
   /** programMode : 'ai' = généré par le coach, 'manual' = l'utilisateur crée lui-même ses séances, 'keep' = garder le programme actuel. */
-  completeOnboarding: (input: OnboardingInput, programMode?: 'ai' | 'manual' | 'keep') => Promise<void>;
+  /** Renvoie le message d'erreur du coach IA si la génération a échoué, sinon null. */
+  completeOnboarding: (
+    input: OnboardingInput,
+    programMode?: 'ai' | 'manual' | 'keep',
+    focusNote?: string
+  ) => Promise<string | null>;
   regenerateProgramWithCoach: (focusNote?: string, trainingDays?: number[]) => Promise<CoachPlanMeta | null>;
   updateProfileTargets: (updates: Partial<UserProfile>) => Promise<void>;
   updateReminders: (reminders: ReminderSettings) => Promise<void>;
@@ -609,8 +621,12 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     await firebaseSignOut(auth);
   };
 
-  const completeOnboarding = async (input: OnboardingInput, programMode: 'ai' | 'manual' | 'keep' = 'ai') => {
-    if (!user || !profile) return;
+  const completeOnboarding = async (
+    input: OnboardingInput,
+    programMode: 'ai' | 'manual' | 'keep' = 'ai',
+    focusNote?: string
+  ): Promise<string | null> => {
+    if (!user || !profile) return null;
     const targets = computePersonalizedTargets(input);
     const cleanEquipment = input.equipment.trim().slice(0, 240) || 'Salle complète';
     const cleanLimitations = input.limitations.trim().slice(0, 240);
@@ -620,18 +636,30 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       limitations: cleanLimitations,
     };
 
-    let adaptedPrograms = programMode === 'ai' ? generateAdaptedPrograms(normalizedInput) : [];
+    // Plus de programme "standard" automatique : soit le vrai programme du coach IA,
+    // soit rien (les séances actuelles sont conservées et l'erreur est affichée avec un bouton Réessayer).
+    let adaptedPrograms: GeneratedProgramTemplate[] = [];
+    let replacePrograms = programMode === 'manual';
+    let coachFailure: string | null = null;
     if (programMode === 'manual') saveProgramMode(user.uid, 'manual');
-    if (programMode === 'ai') try {
-      const coachResult = await fetchCoachProgram(normalizedInput, { recentWorkouts: workouts });
-      if (coachResult.programs.length > 0) {
-        adaptedPrograms = coachResult.programs;
-        saveCoachMeta(user.uid, coachResult.meta);
+    if (programMode === 'ai') {
+      if (focusNote !== undefined) saveCoachNote(user.uid, focusNote);
+      try {
+        const coachResult = await fetchCoachProgram(normalizedInput, { focusNote, recentWorkouts: workouts });
+        if (coachResult.programs.length > 0) {
+          adaptedPrograms = coachResult.programs;
+          replacePrograms = true;
+          saveCoachMeta(user.uid, coachResult.meta);
+        } else {
+          coachFailure = 'Le coach IA n’a renvoyé aucune séance.';
+        }
+      } catch (err) {
+        coachFailure = err instanceof Error ? err.message : 'Le coach IA n’a pas répondu.';
       }
-    } catch (err) {
-      // Coach IA indisponible : programme local de secours, signalé dans l'onglet Sport
-      console.warn('Coach IA indisponible, programme de secours utilisé :', err);
-      saveCoachError(user.uid, err instanceof Error ? err.message : 'Le coach IA n’a pas répondu.');
+      if (coachFailure) {
+        console.warn('Coach IA indisponible :', coachFailure);
+        saveCoachError(user.uid, coachFailure);
+      }
     }
 
     if (input.sports) await saveSports(input.sports);
@@ -665,8 +693,8 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
 
       const batch = writeBatch(db);
-      // Nouveau programme (IA ou page blanche) : on remplace l'ancien ; 'keep' le conserve
-      if (programMode !== 'keep') {
+      // Nouveau programme (IA réussie ou page blanche) : on remplace l'ancien ; sinon on le conserve
+      if (replacePrograms) {
         for (const existingProg of programs) {
           batch.delete(doc(db, 'users', user.uid, 'programs', existingProg.id));
         }
@@ -705,6 +733,7 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
     }
+    return coachFailure;
   };
 
   const regenerateProgramWithCoach = async (
@@ -727,6 +756,7 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       trainingDays: trainingDays ?? profile.trainingDays,
     };
 
+    if (focusNote !== undefined) saveCoachNote(user.uid, focusNote);
     // Les erreurs du coach remontent à l'interface (message affiché à l'utilisateur)
     const result = await fetchCoachProgram(input, { focusNote, recentWorkouts: workouts });
 

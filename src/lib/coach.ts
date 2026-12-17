@@ -302,6 +302,27 @@ export function loadCoachError(uid: string): string | null {
   }
 }
 
+const noteKey = (uid: string) => `lifetracker_coach_note_${uid}`;
+
+/** Dernière demande particulière envoyée au coach : réutilisée à chaque nouvelle génération. */
+export function loadCoachNote(uid: string): string {
+  try {
+    return localStorage.getItem(noteKey(uid)) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveCoachNote(uid: string, note: string) {
+  try {
+    const clean = note.trim().slice(0, 1000);
+    if (clean) localStorage.setItem(noteKey(uid), clean);
+    else localStorage.removeItem(noteKey(uid));
+  } catch {
+    // stockage indisponible : ignoré
+  }
+}
+
 export function saveCoachError(uid: string, message: string | null) {
   try {
     if (message) localStorage.setItem(errorKey(uid), message.slice(0, 300));

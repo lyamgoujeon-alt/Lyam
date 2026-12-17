@@ -30,6 +30,7 @@ import {
   currentBlockWeek,
   fetchAdaptedSession,
   loadCoachError,
+  loadCoachNote,
   loadCoachMeta,
   loadProgramMode,
   saveProgramMode,
@@ -193,7 +194,11 @@ export const SportView: React.FC = () => {
   const [regenFocus, setRegenFocus] = useState('');
   const [regenDays, setRegenDays] = useState<number[]>([]);
   useEffect(() => {
-    if (showRegenModal) setRegenDays(profile?.trainingDays || []);
+    if (showRegenModal) {
+      setRegenDays(profile?.trainingDays || []);
+      // On repart de la dernière demande envoyée au coach
+      if (user) setRegenFocus(loadCoachNote(user.uid));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showRegenModal]);
   const [regenerating, setRegenerating] = useState(false);
@@ -570,7 +575,6 @@ export const SportView: React.FC = () => {
       setShowSportsModal(false);
       if (regenerate) {
         setRegenError(null);
-        setRegenFocus('');
         setShowRegenModal(true);
       }
     } finally {
@@ -592,7 +596,6 @@ export const SportView: React.FC = () => {
         setCoachMeta(meta);
         setShowRationale(true);
       }
-      setRegenFocus('');
       setShowRegenModal(false);
     } catch (err) {
       setRegenError(err instanceof Error ? err.message : 'Le coach IA est indisponible.');
@@ -1019,12 +1022,22 @@ export const SportView: React.FC = () => {
       {!activeProgramId && subTab === 'program' && (
         <div className="space-y-4">
           {/* Programme de secours : le coach IA n'a pas encore généré le programme */}
-          {!coachMeta && programs.length > 0 && programMode !== 'manual' && (
+          {programMode !== 'manual' &&
+            ((!coachMeta && programs.length > 0) || (user && loadCoachError(user.uid))) && (
             <section className="rounded-2xl border border-amber-300/30 bg-amber-300/[0.06] p-4 space-y-2.5">
-              <p className="text-sm font-semibold text-amber-200">Programme de secours</p>
+              <p className="text-sm font-semibold text-amber-200">
+                {programs.length === 0
+                  ? 'Le coach IA n’a pas pu créer ton programme'
+                  : coachMeta
+                    ? 'La dernière génération a échoué'
+                    : 'Programme non personnalisé'}
+              </p>
               <p className="text-xs text-[#d4d4d4] leading-relaxed">
-                Ce programme standard ne tient pas compte de tes sports, de ta durée de séance ni de tes douleurs.
-                Lance le coach IA pour obtenir ton vrai programme personnalisé.
+                {programs.length === 0
+                  ? 'Réessaie : ta demande et tes réglages sont gardés.'
+                  : coachMeta
+                    ? 'Ton programme précédent est conservé. Réessaie quand tu veux : ta demande est gardée.'
+                    : 'Ces séances ne viennent pas du coach IA : elles ne tiennent pas compte de tes sports, de ta durée de séance ni de tes douleurs.'}
               </p>
               {user && loadCoachError(user.uid) && (
                 <p className="text-[11px] text-[#a1a1a1]">Dernière erreur : {loadCoachError(user.uid)}</p>
