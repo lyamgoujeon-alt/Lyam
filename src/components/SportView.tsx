@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeftRight,
+  Ban,
   Check,
   ChevronDown,
   ChevronUp,
@@ -7,138 +9,335 @@ import {
   Dumbbell,
   Eye,
   EyeOff,
+  Info,
+  Layers,
   Loader2,
   Plus,
+  RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
   Trash2,
-  Trophy,
   X,
 } from 'lucide-react';
 import { useLifeTrader } from '../context/LifeTraderContext';
 import { createId, formatFrenchDate, formatSecondsClock, toDateKey } from '../lib/date';
+import {
+  BLOCK_WEEKS,
+  coachExerciseToProgramExercise,
+  computeProgramVolume,
+  currentBlockWeek,
+  fetchAdaptedSession,
+  loadCoachMeta,
+  programSport,
+  volumeTarget,
+  workoutsThisWeek,
+  type AdaptReason,
+  type AdaptedSession,
+  type CoachPlanMeta,
+} from '../lib/coach';
 import { MuscleDiagram, getExerciseMuscleInfo } from './MuscleDiagram';
-import type { PrimaryGoal, ProgramExercise, WorkoutExerciseLog, WorkoutProgram } from '../types';
+import { SportsEditor } from './SportsEditor';
+import { sportEmoji, sportLabel } from '../lib/sports';
+import type {
+  ExerciseMode,
+  PrimaryGoal,
+  ProgramExercise,
+  SportEntry,
+  WorkoutExerciseLog,
+  WorkoutProgram,
+  WorkoutSetLog,
+} from '../types';
 
-type SportSubTab = 'session' | 'history' | 'stats';
+type SportSubTab = 'program' | 'history';
 
 const GOAL_LABEL: Record<PrimaryGoal, string> = {
   muscle_gain: 'Prise de muscle',
-  fat_loss: 'Perte de poids',
+  fat_loss: 'Perte de gras',
   strength: 'Force',
   endurance: 'Endurance',
   fitness: 'Remise en forme',
   maintenance: 'Maintien',
 };
 
+const REASONS: Array<{ id: AdaptReason; label: string; hint: string }> = [
+  { id: 'injury', label: 'Douleur / blessure', hint: 'Ex : je ne peux pas utiliser les bras, mal au genou gauche…' },
+  { id: 'no_equipment', label: 'Pas de matériel', hint: 'Ex : je suis à la maison sans haltères, salle fermée…' },
+  { id: 'short_time', label: 'Peu de temps', hint: 'Ex : seulement 30 min ce midi' },
+  { id: 'fatigue', label: 'Fatigue', hint: 'Ex : mal dormi, courbatures des jambes…' },
+  { id: 'other', label: 'Autre', hint: 'Explique ta situation en une phrase' },
+];
+
+const LOWER_BODY = ['quads', 'glutes', 'hamstrings', 'calves'];
+
+interface ExerciseMeta {
+  mode?: ExerciseMode;
+  restSeconds?: number;
+  notes?: string;
+  rir?: string;
+  tempo?: string;
+  targetReps?: string;
+  alternatives?: string[];
+  suggestion?: string;
+}
+
+const MODE_LABEL: Record<ExerciseMode, string> = {
+  weight: 'Charge',
+  bodyweight: 'Poids du corps',
+  time: 'Durée',
+  distance: 'Distance',
+};
+
+/** "45 s", "2 min", "30-45s" → secondes (borne haute). */
+function parseTargetSeconds(target: string): number {
+  const nums = (target.match(/\d+(?:[.,]\d+)?/g) || []).map((n) => Number(n.replace(',', '.')));
+  if (nums.length === 0) return 60;
+  const n = Math.max(...nums);
+  return /min/i.test(target) ? Math.round(n * 60) : Math.round(n);
+}
+
+/** "5 km", "400 m" → kilomètres. */
+function parseTargetKm(target: string): number {
+  const m = target.match(/(\d+(?:[.,]\d+)?)\s*(km|m)\b/i);
+  if (!m) return 0;
+  const v = Number(m[1].replace(',', '.'));
+  return m[2].toLowerCase() === 'm' ? Math.round((v / 1000) * 100) / 100 : v;
+}
+
+function exerciseMode(ex: { mode?: ExerciseMode }): ExerciseMode {
+  return ex.mode || 'weight';
+}
+
+/** Une série au format Firestore (aucune valeur undefined). */
+function makeSet(
+  mode: ExerciseMode,
+  id: string,
+  v: { weightKg?: number; reps?: number; durationSec?: number; distanceKm?: number }
+): WorkoutSetLog {
+  const set: WorkoutSetLog = { id, weightKg: v.weightKg ?? 0, reps: v.reps ?? 0, completed: false };
+  if (mode === 'time' || mode === 'distance') set.durationSec = v.durationSec ?? 0;
+  if (mode === 'distance') set.distanceKm = v.distanceKm ?? 0;
+  return set;
+}
+
+function formatSet(s: WorkoutSetLog, mode: ExerciseMode): string {
+  if (mode === 'time') return formatSecondsClock(s.durationSec || 0);
+  if (mode === 'distance')
+    return `${s.distanceKm || 0} km${s.durationSec ? ` en ${formatSecondsClock(s.durationSec)}` : ''}`;
+  if (mode === 'bodyweight') return s.weightKg > 0 ? `+${s.weightKg} kg × ${s.reps}` : `${s.reps} reps`;
+  return `${s.weightKg} kg × ${s.reps}`;
+}
+
+function topOfRange(reps: string): number | null {
+  const nums = (reps.match(/\d+/g) || []).map(Number);
+  if (nums.length === 0 || /s\b|sec/i.test(reps)) return null;
+  return Math.max(...nums);
+}
+
+const setInputCls =
+  'w-full h-10 rounded-lg bg-black/40 border border-white/10 text-center text-base font-bold text-white tabular-nums focus:outline-none focus:border-white/40';
+
+const inputCls =
+  'w-full h-11 px-3 rounded-xl bg-black/40 border border-white/10 text-sm text-white placeholder-[#878787] focus:outline-none focus:border-white/40';
+
 export const SportView: React.FC = () => {
   const {
+    user,
     profile,
     programs,
     workouts,
     pendingProgramToStart,
     setPendingProgramToStart,
+    pendingAdaptProgram,
+    setPendingAdaptProgram,
     setShowOnboardingOverride,
-    optimizeProgramsWithGemini,
+    regenerateProgramWithCoach,
+    saveSports,
     addProgram,
     deleteProgram,
     saveWorkoutSession,
     deleteWorkoutSession,
   } = useLifeTrader();
 
-  const [subTab, setSubTab] = useState<SportSubTab>('session');
+  const [subTab, setSubTab] = useState<SportSubTab>('program');
+  const [coachMeta, setCoachMeta] = useState<CoachPlanMeta | null>(() =>
+    user ? loadCoachMeta(user.uid) : null
+  );
+  const [showRationale, setShowRationale] = useState(false);
+  const [expandedProgramId, setExpandedProgramId] = useState<string | null>(null);
+  const [previewExerciseId, setPreviewExerciseId] = useState<string | null>(null);
 
-  // Active workout state
+  // Séance en cours
   const [activeProgramId, setActiveProgramId] = useState<string | null>(null);
   const [activeProgramName, setActiveProgramName] = useState('');
   const [activeExercises, setActiveExercises] = useState<WorkoutExerciseLog[]>([]);
-  const [activeExerciseMeta, setActiveExerciseMeta] = useState<
-    Record<string, { restSeconds?: number; notes?: string }>
-  >({});
+  const [activeMeta, setActiveMeta] = useState<Record<string, ExerciseMeta>>({});
   const [hiddenSchemas, setHiddenSchemas] = useState<Record<string, boolean>>({});
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [restRemaining, setRestRemaining] = useState(0);
   const [isSaving, setIsSaving] = useState(false);
-
-  // Program preview schema selector
-  const [previewExercise, setPreviewExercise] = useState<{
-    programId: string;
-    exercise: ProgramExercise;
-  } | null>(null);
-
-  // Gemini optimization state
-  const [showOptimizeModal, setShowOptimizeModal] = useState(false);
-  const [optimizeFocus, setOptimizeFocus] = useState('');
-  const [optimizing, setOptimizing] = useState(false);
-  const [optimizeBanner, setOptimizeBanner] = useState<string | null>(null);
-  const [optimizeError, setOptimizeError] = useState<string | null>(null);
-
-  // Rest timer state
-  const [restRemaining, setRestRemaining] = useState<number>(0);
-
-  // Add exercise inline during workout
   const [newExerciseName, setNewExerciseName] = useState('');
+  const [newExerciseMode, setNewExerciseMode] = useState<ExerciseMode>('weight');
 
-  // Program creation modal
+  // Régénération par le coach
+  const [showRegenModal, setShowRegenModal] = useState(false);
+  const [regenFocus, setRegenFocus] = useState('');
+  const [regenerating, setRegenerating] = useState(false);
+  const [regenError, setRegenError] = useState<string | null>(null);
+
+  // "Je ne peux pas faire cette séance"
+  const [adaptFor, setAdaptFor] = useState<WorkoutProgram | null>(null);
+  const [adaptReason, setAdaptReason] = useState<AdaptReason | null>(null);
+  const [adaptDetails, setAdaptDetails] = useState('');
+  const [adaptMinutes, setAdaptMinutes] = useState('30');
+  const [adaptLoading, setAdaptLoading] = useState(false);
+  const [adaptError, setAdaptError] = useState<string | null>(null);
+  const [adaptResult, setAdaptResult] = useState<AdaptedSession | null>(null);
+
+  // Mes sports
+  const [showSportsModal, setShowSportsModal] = useState(false);
+  const [sportsDraft, setSportsDraft] = useState<SportEntry[]>([]);
+  const [sportsSaving, setSportsSaving] = useState(false);
+
+  // Création manuelle
   const [showProgramModal, setShowProgramModal] = useState(false);
   const [progName, setProgName] = useState('');
   const [progSubtitle, setProgSubtitle] = useState('');
   const [progDayLabel, setProgDayLabel] = useState('Lundi');
-  const [progExercisesText, setProgExercisesText] = useState(
-    'Développé couché barre\nRowing barre buste penché\nSquat barre arrière'
-  );
+  const [progExercisesText, setProgExercisesText] = useState('');
 
-  // History expand state
   const [expandedWorkoutId, setExpandedWorkoutId] = useState<string | null>(null);
 
-  // Lookup previous performance for an exercise name
+  const blockWeek = useMemo(() => currentBlockWeek(programs), [programs]);
+  const isDeload = blockWeek === BLOCK_WEEKS;
+  const doneThisWeek = useMemo(
+    () => new Set(workoutsThisWeek(workouts).map((w) => w.programId)),
+    [workouts]
+  );
+  const volume = useMemo(() => computeProgramVolume(programs), [programs]);
+  const target = volumeTarget(profile?.level || 'intermediate');
+  const maxVolume = Math.max(target.max + 4, ...volume.map((v) => v.sets));
+
+  // Meilleure performance récente par exercice
   const lastExerciseMap = useMemo(() => {
-    const map: Record<string, { weightKg: number; reps: number }> = {};
+    const map: Record<string, WorkoutSetLog> = {};
     for (const w of workouts) {
       for (const ex of w.exercises) {
-        if (!map[ex.name]) {
-          const completedSets = ex.sets.filter((s) => s.completed);
-          if (completedSets.length > 0) {
-            const best = completedSets.reduce((a, b) =>
-              b.weightKg * b.reps > a.weightKg * a.reps ? b : a
-            );
-            map[ex.name] = { weightKg: best.weightKg, reps: best.reps };
-          }
+        if (map[ex.name]) continue;
+        const done = ex.sets.filter((s) => s.completed);
+        if (done.length > 0) {
+          const mode = exerciseMode(ex);
+          const score = (x: WorkoutSetLog) =>
+            mode === 'time'
+              ? x.durationSec || 0
+              : mode === 'distance'
+                ? x.distanceKm || 0
+                : (x.weightKg + (mode === 'bodyweight' ? 1 : 0)) * x.reps;
+          map[ex.name] = done.reduce((a, b) => (score(b) > score(a) ? b : a));
         }
       }
     }
     return map;
   }, [workouts]);
 
-  const startProgram = (program: WorkoutProgram) => {
-    const meta: Record<string, { restSeconds?: number; notes?: string }> = {};
-    const initialExercises: WorkoutExerciseLog[] = program.exercises.map((ex) => {
-      const prev = lastExerciseMap[ex.name];
-      const baseWeight = prev ? prev.weightKg : ex.defaultWeightKg;
-      const baseReps = prev ? prev.reps : parseInt(ex.targetReps, 10) || 8;
-      meta[ex.id] = { restSeconds: ex.restSeconds, notes: ex.notes };
+  /** Surcharge progressive : charge proposée à partir de la dernière performance. */
+  const planExercise = (ex: ProgramExercise) => {
+    const mode = exerciseMode(ex);
+    const prev = lastExerciseMap[ex.name];
+    if (mode === 'time' || mode === 'distance') {
+      const sets = isDeload ? Math.max(1, Math.round(ex.targetSets * 0.6)) : Math.max(1, ex.targetSets);
+      const targetSec = mode === 'time' ? parseTargetSeconds(ex.targetReps) : prev?.durationSec || 0;
+      const km = mode === 'distance' ? parseTargetKm(ex.targetReps) || prev?.distanceKm || 0 : 0;
+      let suggestion = prev ? `Dernière : ${formatSet(prev, mode)}` : `Objectif : ${ex.targetReps}`;
+      if (isDeload) suggestion = 'Deload : volume réduit, reste en aisance';
+      return { weight: 0, reps: 0, sets, suggestion, durationSec: targetSec, distanceKm: km };
+    }
+    if (mode === 'bodyweight') {
+      const top = topOfRange(ex.targetReps);
+      let reps = prev ? prev.reps : parseInt(ex.targetReps, 10) || 8;
+      let weight = prev ? prev.weightKg : 0;
+      let suggestion = prev ? `Dernière : ${formatSet(prev, mode)}` : 'Première fois : technique propre avant tout';
+      if (prev && top && prev.reps >= top) {
+        if (weight > 0) {
+          weight += 2.5;
+          suggestion = 'Haut de fourchette atteint → +2,5 kg de lest';
+        } else {
+          reps = parseInt(ex.targetReps, 10) || reps;
+          suggestion = 'Haut de fourchette atteint → passe à la variante plus dure ou ajoute du lest';
+        }
+      }
+      let sets = Math.max(1, ex.targetSets);
+      if (isDeload) {
+        sets = Math.max(1, Math.round(sets * 0.6));
+        suggestion = 'Deload : −40 % de séries, garde 3-4 reps en réserve';
+      }
+      return { weight, reps, sets, suggestion, durationSec: 0, distanceKm: 0 };
+    }
+    const top = topOfRange(ex.targetReps);
+    const isLower = (ex.muscles || getExerciseMuscleInfo(ex.name).primary).some((m) =>
+      LOWER_BODY.includes(m)
+    );
+    const increment = isLower ? 5 : 2.5;
+    let weight = prev ? prev.weightKg : ex.defaultWeightKg;
+    let reps = prev ? prev.reps : parseInt(ex.targetReps, 10) || 8;
+    let suggestion = prev ? `Dernière : ${prev.weightKg} kg × ${prev.reps}` : 'Première fois : reste prudent';
+    if (prev && top && prev.reps >= top && prev.weightKg > 0) {
+      weight = prev.weightKg + increment;
+      reps = parseInt(ex.targetReps, 10) || reps;
+      suggestion = `Haut de fourchette atteint → +${increment} kg`;
+    }
+    let sets = Math.max(1, ex.targetSets);
+    if (isDeload) {
+      sets = Math.max(1, Math.round(sets * 0.6));
+      weight = Math.round(weight * 0.9 * 2) / 2;
+      suggestion = 'Deload : −40 % de séries, charges allégées, RIR 3-4';
+    }
+    return { weight, reps, sets, suggestion, durationSec: 0, distanceKm: 0 };
+  };
+
+  const launchSession = (id: string, name: string, exercises: ProgramExercise[]) => {
+    const meta: Record<string, ExerciseMeta> = {};
+    const logs: WorkoutExerciseLog[] = exercises.map((ex) => {
+      const plan = planExercise(ex);
+      const mode = exerciseMode(ex);
+      meta[ex.id] = {
+        mode,
+        restSeconds: ex.restSeconds,
+        notes: ex.notes,
+        rir: isDeload ? '3-4' : ex.rir,
+        tempo: ex.tempo,
+        targetReps: ex.targetReps,
+        alternatives: ex.alternatives,
+        suggestion: plan.suggestion,
+      };
       return {
         id: ex.id,
         name: ex.name,
-        sets: Array.from({ length: Math.max(1, ex.targetSets) }, (_, idx) => ({
-          id: `${ex.id}_s${idx + 1}`,
-          weightKg: baseWeight,
-          reps: baseReps,
-          completed: false,
-        })),
+        mode,
+        sport: ex.sport || 'musculation',
+        sets: Array.from({ length: plan.sets }, (_, idx) =>
+          makeSet(mode, `${ex.id}_s${idx + 1}`, {
+            weightKg: plan.weight,
+            reps: plan.reps,
+            durationSec: plan.durationSec,
+            distanceKm: plan.distanceKm,
+          })
+        ),
       };
     });
-    setActiveProgramId(program.id);
-    setActiveProgramName(program.name);
-    setActiveExercises(initialExercises);
-    setActiveExerciseMeta(meta);
+    setActiveProgramId(id);
+    setActiveProgramName(name);
+    setActiveExercises(logs);
+    setActiveMeta(meta);
     setHiddenSchemas({});
     setElapsedSec(0);
     setRestRemaining(0);
-    setSubTab('session');
+    setSubTab('program');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Auto-start if launched from Dashboard
+  const startProgram = (program: WorkoutProgram) => launchSession(program.id, program.name, program.exercises);
+
   useEffect(() => {
     if (pendingProgramToStart) {
       startProgram(pendingProgramToStart);
@@ -147,72 +346,50 @@ export const SportView: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingProgramToStart]);
 
-  // Live workout elapsed timer
+  useEffect(() => {
+    if (pendingAdaptProgram) {
+      openAdapt(pendingAdaptProgram);
+      setPendingAdaptProgram(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingAdaptProgram]);
+
   useEffect(() => {
     if (!activeProgramId) return;
-    const interval = setInterval(() => {
-      setElapsedSec((prev) => prev + 1);
-    }, 1000);
+    const interval = setInterval(() => setElapsedSec((p) => p + 1), 1000);
     return () => clearInterval(interval);
   }, [activeProgramId]);
 
-  // Rest countdown timer
   useEffect(() => {
     if (restRemaining <= 0) return;
-    const interval = setInterval(() => {
-      setRestRemaining((prev) => (prev <= 1 ? 0 : prev - 1));
-    }, 1000);
+    const interval = setInterval(() => setRestRemaining((p) => (p <= 1 ? 0 : p - 1)), 1000);
     return () => clearInterval(interval);
   }, [restRemaining]);
 
-  const startFreeSession = () => {
-    setActiveProgramId('free_session');
-    setActiveProgramName('Séance libre');
-    setActiveExercises([]);
-    setActiveExerciseMeta({});
-    setHiddenSchemas({});
-    setElapsedSec(0);
-    setRestRemaining(0);
-  };
+  /* ---------------- Séance en cours ---------------- */
 
   const updateSetField = (
     exIdx: number,
     setIdx: number,
-    field: 'weightKg' | 'reps',
+    field: 'weightKg' | 'reps' | 'durationSec' | 'distanceKm',
     value: number
   ) => {
     setActiveExercises((prev) =>
       prev.map((ex, i) =>
         i !== exIdx
           ? ex
-          : {
-              ...ex,
-              sets: ex.sets.map((s, j) =>
-                j !== setIdx ? s : { ...s, [field]: Math.max(0, value) }
-              ),
-            }
+          : { ...ex, sets: ex.sets.map((s, j) => (j !== setIdx ? s : { ...s, [field]: Math.max(0, value) })) }
       )
     );
   };
 
   const toggleSetCompleted = (exIdx: number, setIdx: number) => {
-    const targetEx = activeExercises[exIdx];
-    const targetSet = targetEx?.sets[setIdx];
-    const willComplete = targetSet ? !targetSet.completed : false;
-    if (willComplete) {
-      const customRest = targetEx ? activeExerciseMeta[targetEx.id]?.restSeconds : undefined;
-      setRestRemaining(customRest || 90);
-    }
+    const ex = activeExercises[exIdx];
+    const set = ex?.sets[setIdx];
+    if (set && !set.completed) setRestRemaining(activeMeta[ex.id]?.restSeconds || 90);
     setActiveExercises((prev) =>
-      prev.map((ex, i) =>
-        i !== exIdx
-          ? ex
-          : {
-              ...ex,
-              sets: ex.sets.map((s, j) =>
-                j !== setIdx ? s : { ...s, completed: !s.completed }
-              ),
-            }
+      prev.map((e, i) =>
+        i !== exIdx ? e : { ...e, sets: e.sets.map((s, j) => (j !== setIdx ? s : { ...s, completed: !s.completed })) }
       )
     );
   };
@@ -226,12 +403,9 @@ export const SportView: React.FC = () => {
           ...ex,
           sets: [
             ...ex.sets,
-            {
-              id: createId('set'),
-              weightKg: last ? last.weightKg : 20,
-              reps: last ? last.reps : 10,
-              completed: false,
-            },
+            last
+              ? { ...last, id: createId('set'), completed: false }
+              : makeSet(exerciseMode(ex), createId('set'), { weightKg: 20, reps: 10, durationSec: 60 }),
           ],
         };
       })
@@ -240,42 +414,66 @@ export const SportView: React.FC = () => {
 
   const removeSetFromExercise = (exIdx: number, setIdx: number) => {
     setActiveExercises((prev) =>
-      prev.map((ex, i) =>
-        i !== exIdx ? ex : { ...ex, sets: ex.sets.filter((_, j) => j !== setIdx) }
+      prev.map((ex, i) => (i !== exIdx ? ex : { ...ex, sets: ex.sets.filter((_, j) => j !== setIdx) }))
+    );
+  };
+
+  /** Remplace un exercice par une alternative proposée par le coach. */
+  const swapExercise = (exIdx: number, newName: string) => {
+    const prev = lastExerciseMap[newName];
+    setActiveExercises((list) =>
+      list.map((ex, i) =>
+        i !== exIdx
+          ? ex
+          : {
+              ...ex,
+              name: newName,
+              sets: ex.sets.map((s) => ({
+                ...s,
+                weightKg: prev ? prev.weightKg : s.weightKg,
+                reps: prev ? prev.reps : s.reps,
+                ...(prev && s.durationSec !== undefined ? { durationSec: prev.durationSec || s.durationSec } : {}),
+                ...(prev && s.distanceKm !== undefined ? { distanceKm: prev.distanceKm || s.distanceKm } : {}),
+                completed: false,
+              })),
+            }
       )
     );
+    const id = activeExercises[exIdx]?.id;
+    if (id) {
+      setActiveMeta((m) => ({
+        ...m,
+        [id]: {
+          ...m[id],
+          alternatives: (m[id]?.alternatives || []).filter((a) => a !== newName).concat(activeExercises[exIdx].name),
+          suggestion: prev
+            ? `Dernière : ${formatSet(prev, m[id]?.mode || 'weight')}`
+            : 'Exercice remplacé : ajuste la charge',
+        },
+      }));
+    }
   };
 
   const addExerciseToSession = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newExerciseName.trim()) return;
-    const cleanName = newExerciseName.trim().slice(0, 80);
-    const prev = lastExerciseMap[cleanName];
+    const name = newExerciseName.trim().slice(0, 80);
+    if (!name) return;
+    const prev = lastExerciseMap[name];
     setActiveExercises((list) => [
       ...list,
       {
         id: createId('ex'),
-        name: cleanName,
-        sets: [
-          {
-            id: createId('set'),
-            weightKg: prev ? prev.weightKg : 20,
-            reps: prev ? prev.reps : 10,
-            completed: false,
-          },
-          {
-            id: createId('set'),
-            weightKg: prev ? prev.weightKg : 20,
-            reps: prev ? prev.reps : 10,
-            completed: false,
-          },
-          {
-            id: createId('set'),
-            weightKg: prev ? prev.weightKg : 20,
-            reps: prev ? prev.reps : 10,
-            completed: false,
-          },
-        ],
+        name,
+        mode: newExerciseMode,
+        sport: list[0]?.sport || 'musculation',
+        sets: Array.from({ length: newExerciseMode === 'distance' ? 1 : 3 }, () =>
+          makeSet(newExerciseMode, createId('set'), {
+            weightKg: prev?.weightKg ?? (newExerciseMode === 'weight' ? 20 : 0),
+            reps: prev?.reps ?? 10,
+            durationSec: prev?.durationSec ?? (newExerciseMode === 'time' ? 60 : 0),
+            distanceKm: prev?.distanceKm ?? 0,
+          })
+        ),
       },
     ]);
     setNewExerciseName('');
@@ -285,12 +483,15 @@ export const SportView: React.FC = () => {
     let totalVolumeKg = 0;
     let totalSets = 0;
     let plannedSets = 0;
+    let totalKm = 0;
     for (const ex of activeExercises) {
+      const mode = exerciseMode(ex);
       for (const s of ex.sets) {
         plannedSets += 1;
         if (s.completed) {
           totalSets += 1;
-          totalVolumeKg += s.weightKg * s.reps;
+          if (mode === 'weight' || mode === 'bodyweight') totalVolumeKg += s.weightKg * s.reps;
+          if (mode === 'distance') totalKm += s.distanceKm || 0;
         }
       }
     }
@@ -298,6 +499,7 @@ export const SportView: React.FC = () => {
       totalVolumeKg: Math.round(totalVolumeKg),
       totalSets,
       plannedSets,
+      totalKm: Math.round(totalKm * 100) / 100,
     };
   }, [activeExercises]);
 
@@ -323,261 +525,770 @@ export const SportView: React.FC = () => {
     }
   };
 
+  /* ---------------- Mes sports ---------------- */
+
+  const sports = profile?.sports || [];
+
+  function openSportsModal() {
+    setSportsDraft(sports.map((sp) => ({ ...sp })));
+    setShowSportsModal(true);
+  }
+
+  const handleSaveSports = async (regenerate: boolean) => {
+    if (sportsSaving) return;
+    setSportsSaving(true);
+    try {
+      await saveSports(sportsDraft);
+      setShowSportsModal(false);
+      if (regenerate) {
+        setRegenError(null);
+        setRegenFocus('');
+        setShowRegenModal(true);
+      }
+    } finally {
+      setSportsSaving(false);
+    }
+  };
+
+  /* ---------------- Coach ---------------- */
+
+  const handleRegenerate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (regenerating) return;
+    setRegenerating(true);
+    setRegenError(null);
+    try {
+      const meta = await regenerateProgramWithCoach(regenFocus);
+      if (meta) {
+        setCoachMeta(meta);
+        setShowRationale(true);
+      }
+      setRegenFocus('');
+      setShowRegenModal(false);
+    } catch (err) {
+      setRegenError(err instanceof Error ? err.message : 'Le coach IA est indisponible.');
+    } finally {
+      setRegenerating(false);
+    }
+  };
+
+  function openAdapt(program: WorkoutProgram) {
+    setAdaptFor(program);
+    setAdaptReason(null);
+    setAdaptDetails('');
+    setAdaptResult(null);
+    setAdaptError(null);
+  }
+
+  const requestAdaptation = async () => {
+    if (!adaptFor || !adaptReason || !profile || adaptLoading) return;
+    setAdaptLoading(true);
+    setAdaptError(null);
+    try {
+      const result = await fetchAdaptedSession({
+        profile,
+        reason: adaptReason,
+        details: adaptDetails,
+        availableMinutes: adaptReason === 'short_time' ? Number(adaptMinutes) || 30 : undefined,
+        plannedSession: adaptFor,
+        weekProgram: programs,
+        workouts,
+      });
+      setAdaptResult(result);
+    } catch (err) {
+      setAdaptError(err instanceof Error ? err.message : 'Le coach IA est indisponible.');
+    } finally {
+      setAdaptLoading(false);
+    }
+  };
+
+  const startAdapted = () => {
+    if (!adaptFor || !adaptResult) return;
+    const exercises = adaptResult.exercises.map((ex) => coachExerciseToProgramExercise(ex, adaptResult.sport));
+    launchSession(`adapt_${adaptFor.id}`.slice(0, 128), adaptResult.title, exercises);
+    setAdaptFor(null);
+  };
+
+  /* ---------------- Création manuelle ---------------- */
+
   const handleCreateProgram = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!progName.trim()) return;
-    const lines = progExercisesText
+    const exercises: ProgramExercise[] = progExercisesText
       .split('\n')
       .map((l) => l.trim())
       .filter(Boolean)
-      .slice(0, 20);
-    const exercises: ProgramExercise[] = lines.map((line, idx) => ({
-      id: createId(`ex_${idx}`),
-      name: line.slice(0, 80),
-      targetSets: 3,
-      targetReps: '8-12',
-      defaultWeightKg: 20,
-      restSeconds: 90,
-      muscleGroups: getExerciseMuscleInfo(line).primaryLabels,
-    }));
-    await addProgram(progName, progSubtitle || 'Programme personnalisé', progDayLabel, exercises);
+      .slice(0, 20)
+      .map((line, idx) => {
+        const info = getExerciseMuscleInfo(line);
+        return {
+          id: createId(`ex_${idx}`),
+          name: line.slice(0, 80),
+          targetSets: 3,
+          targetReps: '8-12',
+          defaultWeightKg: 20,
+          restSeconds: 90,
+          muscleGroups: info.primaryLabels,
+          muscles: info.primary,
+        };
+      });
+    await addProgram(progName, progSubtitle || 'Séance personnalisée', progDayLabel, exercises);
     setProgName('');
     setProgSubtitle('');
+    setProgExercisesText('');
     setShowProgramModal(false);
   };
 
-  const handleOptimizeWithGemini = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (optimizing) return;
-    setOptimizing(true);
-    setOptimizeError(null);
-    try {
-      const res = await optimizeProgramsWithGemini(optimizeFocus);
-      setOptimizeBanner(res.rationale);
-      setOptimizeFocus('');
-      setShowOptimizeModal(false);
-    } catch (err) {
-      setOptimizeError(
-        err instanceof Error ? err.message : 'Erreur lors de l’optimisation Gemini.'
-      );
-    } finally {
-      setOptimizing(false);
-    }
-  };
-
-  const stats = useMemo(() => {
-    const totalSessions = workouts.length;
-    const totalVolume = workouts.reduce((acc, w) => acc + w.totalVolumeKg, 0);
-    const avgVolume = totalSessions > 0 ? Math.round(totalVolume / totalSessions) : 0;
-
-    const exercisePrs: Record<string, { maxWeight: number; est1RM: number; sessions: number }> = {};
-    for (const w of workouts) {
-      for (const ex of w.exercises) {
-        const doneSets = ex.sets.filter((s) => s.completed && s.reps > 0);
-        if (doneSets.length === 0) continue;
-        if (!exercisePrs[ex.name]) {
-          exercisePrs[ex.name] = { maxWeight: 0, est1RM: 0, sessions: 0 };
-        }
-        exercisePrs[ex.name].sessions += 1;
-        for (const s of doneSets) {
-          if (s.weightKg > exercisePrs[ex.name].maxWeight) {
-            exercisePrs[ex.name].maxWeight = s.weightKg;
-          }
-          const epley = Math.round(s.weightKg * (1 + s.reps / 30));
-          if (epley > exercisePrs[ex.name].est1RM) {
-            exercisePrs[ex.name].est1RM = epley;
-          }
-        }
-      }
-    }
-
-    const recentChart = workouts.slice(0, 8).reverse();
-    const maxChartVol = Math.max(1, ...recentChart.map((w) => w.totalVolumeKg));
-
-    return {
-      totalSessions,
-      totalVolume,
-      avgVolume,
-      prList: Object.entries(exercisePrs).sort((a, b) => b[1].maxWeight - a[1].maxWeight),
-      recentChart,
-      maxChartVol,
-    };
-  }, [workouts]);
+  /* ================================================================ */
 
   return (
-    <div className="space-y-6">
-      {/* Header & Sub-Tabs */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
-            Programme &amp; Sport
-          </h1>
-          <p className="text-xs text-[#71717A]">
-            Carnet de musculation · Schémas musculaires &amp; tonnage
-          </p>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">Sport</h1>
+          <p className="text-xs text-[#878787]">Programme du coach IA · carnet d’entraînement</p>
         </div>
-
-        <div className="grid grid-cols-3 p-1 rounded-xl bg-[#0A0A0A] border border-[#1F1F1F] sm:w-auto">
-          {(
-            [
-              { id: 'session', label: 'Programme' },
-              { id: 'history', label: 'Historique' },
-              { id: 'stats', label: 'Stats' },
-            ] as const
-          ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id)}
-              className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                subTab === t.id ? 'bg-white text-black' : 'text-[#71717A] hover:text-white'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+        {!activeProgramId && (
+          <div className="flex gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/[0.07] self-start sm:self-auto">
+            {(
+              [
+                { id: 'program', label: 'Programme' },
+                { id: 'history', label: `Historique (${workouts.length})` },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSubTab(t.id)}
+                className={`min-h-[36px] px-4 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  subTab === t.id ? 'bg-[#2e2e2e] text-white' : 'text-[#878787] hover:text-white'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      {/* SUBTAB: SESSION / WEEKLY PROGRAM */}
-      {subTab === 'session' && (
-        <>
-          {!activeProgramId ? (
-            <div className="space-y-4">
-              {/* Active Profile Adaptation Summary */}
-              {profile && (
-                <div className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-                  <div className="space-y-0.5 min-w-0">
-                    <span className="text-[11px] font-mono-num text-[#71717A] block">
-                      Programme adapté · {GOAL_LABEL[profile.primaryGoal]} · {profile.sessionsPerWeek} séances/sem · {profile.sessionDurationMin} min
-                    </span>
-                    <p className="text-xs text-white font-medium break-words">
-                      Matériel : {profile.equipment}
-                      {profile.limitations ? ` · Limites : ${profile.limitations}` : ''}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOptimizeError(null);
-                        setShowOptimizeModal(true);
-                      }}
-                      className="min-h-[36px] px-3 rounded-xl bg-white text-black text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap active:scale-[0.98] transition-transform"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>Optimiser avec Gemini</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowOnboardingOverride(true)}
-                      className="min-h-[36px] px-3 rounded-xl border border-[#27272A] bg-[#111111] text-xs font-medium text-[#A1A1AA] hover:text-white hover:border-white flex items-center gap-1.5 whitespace-nowrap transition-colors"
-                    >
-                      <SlidersHorizontal className="w-3.5 h-3.5" />
-                      <span>Profil &amp; matériel</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {optimizeBanner && (
-                <div className="rounded-2xl bg-[#0A0A0A] border border-[#27272A] p-4 flex items-start justify-between gap-3">
-                  <div className="space-y-0.5">
-                    <span className="text-[11px] font-mono-num text-[#71717A] block">
-                      Synthèse d’optimisation Gemini
-                    </span>
-                    <p className="text-xs text-white leading-relaxed">{optimizeBanner}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setOptimizeBanner(null)}
-                    aria-label="Fermer"
-                    className="text-[#71717A] hover:text-white shrink-0"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
-
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="font-display text-base font-semibold text-white">
-                  Séances de la semaine ({programs.length})
-                </h2>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={startFreeSession}
-                    className="min-h-[40px] px-3 rounded-xl border border-[#27272A] bg-[#0A0A0A] text-xs font-medium text-white hover:border-[#3F3F46] whitespace-nowrap"
-                  >
-                    Séance libre
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowProgramModal(true)}
-                    className="min-h-[40px] px-3 rounded-xl bg-white text-black text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Nouveau</span>
-                  </button>
-                </div>
+      {/* ============ SÉANCE EN COURS ============ */}
+      {activeProgramId && (
+        <div className="space-y-4">
+          <div className="glass rounded-2xl p-4 sm:p-5 space-y-4 sticky top-16 lg:top-4 z-20">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <span className="text-xs text-[#878787]">
+                  Séance en cours{isDeload ? ' · semaine deload' : ''}
+                </span>
+                <h2 className="font-display text-xl font-bold text-white truncate">{activeProgramName}</h2>
               </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm('Abandonner la séance en cours ?')) {
+                      setActiveProgramId(null);
+                      setActiveExercises([]);
+                    }
+                  }}
+                  className="min-h-[40px] px-3 rounded-xl border border-white/10 text-xs font-medium text-[#a1a1a1] hover:text-white"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  onClick={finishWorkout}
+                  disabled={isSaving}
+                  className="min-h-[40px] px-4 rounded-xl bg-white text-black text-xs font-semibold disabled:opacity-50"
+                >
+                  {isSaving ? 'Enregistrement…' : 'Terminer'}
+                </button>
+              </div>
+            </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {programs.map((program) => (
-                  <div
-                    key={program.id}
-                    className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-5 flex flex-col justify-between gap-5"
+            <div className="grid grid-cols-4 gap-2 pt-3 border-t border-white/[0.07]">
+              <div>
+                <span className="text-[11px] text-[#878787] block">Durée</span>
+                <span className="text-lg font-bold text-white tabular-nums">{formatSecondsClock(elapsedSec)}</span>
+              </div>
+              <div>
+                <span className="text-[11px] text-[#878787] block">
+                  {activeSummary.totalKm > 0 && activeSummary.totalVolumeKg === 0 ? 'Distance' : 'Volume'}
+                </span>
+                <span className="text-lg font-bold text-white tabular-nums">
+                  {activeSummary.totalKm > 0 && activeSummary.totalVolumeKg === 0 ? (
+                    <>
+                      {activeSummary.totalKm.toLocaleString('fr-FR')}
+                      <span className="text-[11px] text-[#878787] ml-0.5">km</span>
+                    </>
+                  ) : (
+                    <>
+                      {activeSummary.totalVolumeKg.toLocaleString('fr-FR')}
+                      <span className="text-[11px] text-[#878787] ml-0.5">kg</span>
+                    </>
+                  )}
+                </span>
+              </div>
+              <div>
+                <span className="text-[11px] text-[#878787] block">Séries</span>
+                <span className="text-lg font-bold text-white tabular-nums">
+                  {activeSummary.totalSets}
+                  <span className="text-xs text-[#878787]">/{activeSummary.plannedSets}</span>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRestRemaining(restRemaining > 0 ? 0 : 90)}
+                className={`rounded-xl text-left px-2 -my-1 transition-colors ${restRemaining > 0 ? 'bg-white text-black' : ''}`}
+              >
+                <span className={`text-[11px] block ${restRemaining > 0 ? 'text-black/60' : 'text-[#878787]'}`}>
+                  <Clock className="w-3 h-3 inline -mt-0.5 mr-0.5" />
+                  Repos
+                </span>
+                <span className="text-lg font-bold tabular-nums">
+                  {restRemaining > 0 ? formatSecondsClock(restRemaining) : 'Prêt'}
+                </span>
+              </button>
+            </div>
+            {restRemaining > 0 && (
+              <div className="flex items-center gap-1.5">
+                {[-15, 15, 30].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setRestRemaining((r) => Math.max(0, r + d))}
+                    className="min-h-[32px] px-2.5 rounded-lg bg-white/[0.06] border border-white/10 text-xs text-[#a1a1a1] hover:text-white tabular-nums"
                   >
-                    <div className="space-y-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          {program.dayLabel && (
-                            <span className="text-[11px] font-mono-num text-[#71717A] block mb-0.5">
-                              {program.dayLabel}
-                            </span>
-                          )}
-                          <h3 className="font-display text-xl font-bold text-white truncate">
-                            {program.name}
-                          </h3>
-                          <p className="text-xs text-[#71717A] mt-0.5 truncate">{program.subtitle}</p>
+                    {d > 0 ? `+${d}` : d}s
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setRestRemaining(0)}
+                  aria-label="Arrêter le repos"
+                  className="min-h-[32px] px-2 rounded-lg border border-white/10 text-[#878787] hover:text-white ml-auto"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {activeExercises.map((exercise, exIdx) => {
+            const meta = activeMeta[exercise.id] || {};
+            const schemaHidden = hiddenSchemas[exercise.id] ?? true;
+            const doneSets = exercise.sets.filter((s) => s.completed).length;
+            const mode = exerciseMode(exercise);
+            const timed = mode === 'time' || mode === 'distance';
+            return (
+              <div key={exercise.id} className="glass rounded-2xl p-4 sm:p-5 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <h3 className="font-display text-base font-semibold text-white">
+                      {exercise.name}
+                      {doneSets === exercise.sets.length && exercise.sets.length > 0 && (
+                        <Check className="w-4 h-4 inline ml-1.5 text-emerald-400" />
+                      )}
+                    </h3>
+                    <div className="flex flex-wrap gap-1.5 text-[11px]">
+                      {meta.targetReps && (
+                        <span className="px-2 py-0.5 rounded-full bg-white/[0.06] text-[#d4d4d4]">
+                          {meta.targetReps}
+                          {timed || /[a-z]/i.test(meta.targetReps) ? '' : ' reps'}
+                        </span>
+                      )}
+                      {meta.rir && (
+                        <span className="px-2 py-0.5 rounded-full bg-white/[0.06] text-[#d4d4d4]">
+                          {timed ? meta.rir : `RIR ${meta.rir}`}
+                        </span>
+                      )}
+                      {meta.restSeconds && (
+                        <span className="px-2 py-0.5 rounded-full bg-white/[0.06] text-[#d4d4d4]">{meta.restSeconds}s repos</span>
+                      )}
+                      {meta.tempo && meta.tempo !== 'contrôlé' && (
+                        <span className="px-2 py-0.5 rounded-full bg-white/[0.06] text-[#d4d4d4]">tempo {meta.tempo}</span>
+                      )}
+                    </div>
+                    {meta.suggestion && <p className="text-xs text-[#a1a1a1]">{meta.suggestion}</p>}
+                    {meta.notes && <p className="text-[11px] text-[#878787]">{meta.notes}</p>}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setHiddenSchemas((p) => ({ ...p, [exercise.id]: !schemaHidden }))}
+                    aria-label={schemaHidden ? 'Afficher les muscles' : 'Masquer les muscles'}
+                    className="min-h-[36px] min-w-[36px] rounded-lg border border-white/10 bg-white/[0.04] text-[#a1a1a1] hover:text-white flex items-center justify-center shrink-0"
+                  >
+                    {schemaHidden ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                  </button>
+                </div>
+
+                {!schemaHidden && !timed && <MuscleDiagram exerciseName={exercise.name} compact />}
+
+                {meta.alternatives && meta.alternatives.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <ArrowLeftRight className="w-3.5 h-3.5 text-[#878787]" />
+                    {meta.alternatives.map((alt) => (
+                      <button
+                        key={alt}
+                        type="button"
+                        onClick={() => swapExercise(exIdx, alt)}
+                        className="px-2.5 py-1 rounded-full border border-white/10 text-[11px] text-[#a1a1a1] hover:text-white hover:border-white/30 transition-colors"
+                      >
+                        {alt}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-12 gap-2 text-[11px] text-[#878787] px-1">
+                  <span className="col-span-2">{mode === 'distance' ? 'Bloc' : 'Série'}</span>
+                  {mode === 'time' ? (
+                    <span className="col-span-7 text-center">Durée (secondes)</span>
+                  ) : mode === 'distance' ? (
+                    <>
+                      <span className="col-span-4 text-center">km</span>
+                      <span className="col-span-3 text-center">min</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="col-span-4 text-center">{mode === 'bodyweight' ? 'Lest kg' : 'kg'}</span>
+                      <span className="col-span-3 text-center">Reps</span>
+                    </>
+                  )}
+                  <span className="col-span-3 text-right">Fait</span>
+                </div>
+                <div className="space-y-2">
+                  {exercise.sets.map((set, setIdx) => (
+                    <div
+                      key={set.id}
+                      className={`grid grid-cols-12 gap-2 items-center rounded-xl px-2 py-1.5 border transition-colors ${
+                        set.completed ? 'bg-white/[0.08] border-white/20' : 'bg-black/30 border-white/[0.06]'
+                      }`}
+                    >
+                      <div className="col-span-2 flex items-center gap-1">
+                        <span className="text-sm font-semibold text-white tabular-nums">{setIdx + 1}</span>
+                        {exercise.sets.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => removeSetFromExercise(exIdx, setIdx)}
+                            aria-label="Retirer la série"
+                            className="text-[#555] hover:text-white p-1"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                      {mode === 'time' ? (
+                        <div className="col-span-7">
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            step="5"
+                            value={set.durationSec ?? 0}
+                            onChange={(e) => updateSetField(exIdx, setIdx, 'durationSec', Number(e.target.value))}
+                            className={setInputCls}
+                          />
                         </div>
+                      ) : mode === 'distance' ? (
+                        <>
+                          <div className="col-span-4">
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min="0"
+                              step="0.1"
+                              value={set.distanceKm ?? 0}
+                              onChange={(e) => updateSetField(exIdx, setIdx, 'distanceKm', Number(e.target.value))}
+                              className={setInputCls}
+                            />
+                          </div>
+                          <div className="col-span-3">
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min="0"
+                              step="0.5"
+                              value={Math.round(((set.durationSec ?? 0) / 60) * 10) / 10}
+                              onChange={(e) =>
+                                updateSetField(exIdx, setIdx, 'durationSec', Math.round(Number(e.target.value) * 60))
+                              }
+                              className={setInputCls}
+                            />
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="col-span-4">
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              step="0.5"
+                              min="0"
+                              value={set.weightKg}
+                              onChange={(e) => updateSetField(exIdx, setIdx, 'weightKg', Number(e.target.value))}
+                              className={setInputCls}
+                            />
+                          </div>
+                          <div className="col-span-3">
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              min="0"
+                              value={set.reps}
+                              onChange={(e) => updateSetField(exIdx, setIdx, 'reps', Number(e.target.value))}
+                              className={setInputCls}
+                            />
+                          </div>
+                        </>
+                      )}
+                      <div className="col-span-3 flex justify-end">
                         <button
                           type="button"
-                          onClick={() => deleteProgram(program.id)}
-                          aria-label={`Supprimer ${program.name}`}
-                          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#52525B] hover:text-white transition-colors shrink-0"
+                          onClick={() => toggleSetCompleted(exIdx, setIdx)}
+                          aria-label={`Valider série ${setIdx + 1}`}
+                          className={`min-h-[40px] w-full max-w-[64px] rounded-lg border flex items-center justify-center transition-colors ${
+                            set.completed
+                              ? 'bg-white border-white text-black'
+                              : 'bg-white/[0.04] border-white/10 text-[#878787] hover:text-white'
+                          }`}
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Check className="w-4 h-4 stroke-[2.5]" />
                         </button>
                       </div>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => addSetToExercise(exIdx)}
+                  className="w-full min-h-[38px] rounded-xl border border-dashed border-white/10 text-xs font-medium text-[#a1a1a1] hover:text-white hover:border-white/30"
+                >
+                  + Ajouter une série
+                </button>
+              </div>
+            );
+          })}
 
-                      <div className="pt-2 border-t border-[#1F1F1F] divide-y divide-[#141414]">
+          <form onSubmit={addExerciseToSession} className="glass rounded-2xl p-3 flex items-center gap-2">
+            <input
+              type="text"
+              value={newExerciseName}
+              onChange={(e) => setNewExerciseName(e.target.value)}
+              placeholder="Ajouter un exercice…"
+              maxLength={80}
+              className={`${inputCls} flex-1 min-w-0`}
+            />
+            <select
+              value={newExerciseMode}
+              onChange={(e) => setNewExerciseMode(e.target.value as ExerciseMode)}
+              aria-label="Type de suivi"
+              className="h-11 px-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white focus:outline-none shrink-0"
+            >
+              {(Object.keys(MODE_LABEL) as ExerciseMode[]).map((m) => (
+                <option key={m} value={m}>
+                  {MODE_LABEL[m]}
+                </option>
+              ))}
+            </select>
+            <button type="submit" className="min-h-[44px] px-4 rounded-xl bg-white text-black text-xs font-semibold shrink-0">
+              Ajouter
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* ============ PROGRAMME ============ */}
+      {!activeProgramId && subTab === 'program' && (
+        <div className="space-y-4">
+          {/* Carte coach */}
+          <section className="glass rounded-2xl p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-1.5 text-xs text-[#878787]">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Coach IA · {profile ? GOAL_LABEL[profile.primaryGoal] : ''}</span>
+                </div>
+                <h2 className="font-display text-xl font-bold text-white">
+                  {coachMeta?.splitName || (programs.length > 0 ? `${programs.length} séances / semaine` : 'Aucun programme')}
+                </h2>
+                {profile && (
+                  <p className="text-xs text-[#a1a1a1]">
+                    {profile.sessionsPerWeek} séances · {profile.sessionDurationMin} min · {profile.equipment}
+                    {profile.limitations ? ` · ${profile.limitations}` : ''}
+                  </p>
+                )}
+                {sports.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1.5">
+                    {sports.map((sp) => (
+                      <span
+                        key={sp.id}
+                        className={`px-2 py-0.5 rounded-full text-[11px] border ${
+                          sp.tracked
+                            ? 'bg-white/[0.08] border-white/15 text-white'
+                            : 'border-white/[0.07] text-[#878787]'
+                        }`}
+                        title={sp.tracked ? 'Suivi par le coach' : 'Pris en compte pour la fatigue'}
+                      >
+                        {sportEmoji(sp.id)} {sp.name}
+                        {sp.tracked ? ` · ${sp.sessionsPerWeek}×` : ' · non suivi'}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {programs.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#878787]">Bloc de {BLOCK_WEEKS} semaines</span>
+                  <span className={`font-semibold ${isDeload ? 'text-amber-300' : 'text-white'}`}>
+                    {blockWeek > BLOCK_WEEKS
+                      ? 'Bloc terminé'
+                      : `Semaine ${blockWeek}${isDeload ? ' · deload' : ''}`}
+                  </span>
+                </div>
+                <div className="grid grid-cols-6 gap-1">
+                  {Array.from({ length: BLOCK_WEEKS }, (_, i) => (
+                    <div
+                      key={i}
+                      className={`h-1.5 rounded-full ${
+                        i + 1 < blockWeek
+                          ? 'bg-white'
+                          : i + 1 === blockWeek
+                            ? i + 1 === BLOCK_WEEKS
+                              ? 'bg-amber-300'
+                              : 'bg-white/70'
+                            : 'bg-white/10'
+                      }`}
+                    />
+                  ))}
+                </div>
+                {coachMeta?.blockPlan && <p className="text-[11px] text-[#878787]">{coachMeta.blockPlan}</p>}
+              </div>
+            )}
+
+            {coachMeta && (coachMeta.rationale || coachMeta.progressionRule) && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowRationale((v) => !v)}
+                  className="flex items-center gap-1.5 text-xs font-medium text-[#a1a1a1] hover:text-white"
+                >
+                  <Info className="w-3.5 h-3.5" />
+                  Pourquoi ce programme ?
+                  {showRationale ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+                {showRationale && (
+                  <div className="mt-2 space-y-2 text-xs text-[#d4d4d4] leading-relaxed">
+                    <p>{coachMeta.rationale}</p>
+                    {coachMeta.progressionRule && (
+                      <p>
+                        <span className="text-[#878787]">Progression : </span>
+                        {coachMeta.progressionRule}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={openSportsModal}
+                className="col-span-2 min-h-[42px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-semibold text-white hover:border-white/30 flex items-center justify-center gap-1.5"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                Mes sports {sports.length > 0 ? `(${sports.filter((x) => x.tracked).length} suivis / ${sports.length})` : ''}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRegenError(null);
+                  setShowRegenModal(true);
+                }}
+                className="min-h-[42px] px-3 rounded-xl bg-white text-black text-xs font-semibold flex items-center justify-center gap-1.5"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {programs.length > 0 ? 'Régénérer' : 'Créer mon programme'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowOnboardingOverride(true)}
+                className="min-h-[42px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-semibold text-white hover:border-white/30 flex items-center justify-center gap-1.5"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                Profil &amp; matériel
+              </button>
+            </div>
+          </section>
+
+          {/* Volume hebdomadaire */}
+          {volume.length > 0 && (
+            <section className="glass rounded-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="font-display text-base font-semibold text-white">Volume par muscle</h2>
+                <span className="text-[11px] text-[#878787]">
+                  séries / semaine · cible {target.min}-{target.max}
+                </span>
+              </div>
+              <div className="space-y-2">
+                {volume.map((v) => {
+                  const inRange = v.sets >= target.min && v.sets <= target.max;
+                  return (
+                    <div key={v.muscle} className="grid grid-cols-[110px_1fr_28px] items-center gap-2.5">
+                      <span className="text-xs text-[#d4d4d4] truncate">{v.label}</span>
+                      <div className="relative h-2 rounded-full bg-white/[0.06] overflow-hidden">
+                        <div
+                          className="absolute inset-y-0 bg-white/[0.08]"
+                          style={{
+                            left: `${(target.min / maxVolume) * 100}%`,
+                            width: `${((target.max - target.min) / maxVolume) * 100}%`,
+                          }}
+                        />
+                        <div
+                          className={`relative h-full rounded-full ${inRange ? 'bg-white' : 'bg-white/45'}`}
+                          style={{ width: `${Math.min(100, (v.sets / maxVolume) * 100)}%` }}
+                        />
+                      </div>
+                      <span className="text-xs font-semibold text-white tabular-nums text-right">{v.sets}</span>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-[#878787]">
+                Zone grisée = volume recommandé pour ton niveau. Les petits muscles (biceps, mollets…) reçoivent aussi du travail indirect.
+              </p>
+            </section>
+          )}
+
+          {/* Séances */}
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <h2 className="font-display text-base font-semibold text-white">Séances de la semaine</h2>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => launchSession('free_session', 'Séance libre', [])}
+                className="min-h-[36px] px-3 rounded-xl border border-white/10 bg-white/[0.04] text-xs font-medium text-white hover:border-white/30"
+              >
+                Séance libre
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowProgramModal(true)}
+                aria-label="Créer une séance"
+                className="min-h-[36px] min-w-[36px] rounded-xl border border-white/10 bg-white/[0.04] text-white hover:border-white/30 flex items-center justify-center"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {programs.length === 0 && (
+            <div className="glass rounded-2xl p-8 text-center space-y-2">
+              <Dumbbell className="w-6 h-6 text-[#555] mx-auto" />
+              <p className="text-sm text-white font-medium">Pas encore de programme</p>
+              <p className="text-xs text-[#878787]">Clique sur « Créer mon programme » : le coach IA construit ton bloc.</p>
+            </div>
+          )}
+
+          <div className="space-y-3">
+            {programs.map((program) => {
+              const open = expandedProgramId === program.id;
+              const done = doneThisWeek.has(program.id);
+              const totalSets = program.exercises.reduce((a, e) => a + e.targetSets, 0);
+              return (
+                <div key={program.id} className="glass rounded-2xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setExpandedProgramId(open ? null : program.id)}
+                    className="w-full p-4 sm:p-5 flex items-center justify-between gap-3 text-left"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 text-[11px] text-[#878787]">
+                        <span className="px-1.5 py-0.5 rounded-full bg-white/[0.06] text-[#d4d4d4]">
+                          {sportEmoji(programSport(program))} {sportLabel(programSport(program), sports)}
+                        </span>
+                        {program.dayLabel && <span>{program.dayLabel}</span>}
+                        {done && (
+                          <span className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-400/10 text-emerald-300">
+                            <Check className="w-3 h-3" /> Faite
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="font-display text-lg font-bold text-white truncate">{program.name}</h3>
+                      <p className="text-xs text-[#a1a1a1] truncate">
+                        {program.subtitle} · {program.exercises.length} exos · {totalSets} séries
+                      </p>
+                    </div>
+                    {open ? (
+                      <ChevronUp className="w-4 h-4 text-[#878787] shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-[#878787] shrink-0" />
+                    )}
+                  </button>
+
+                  {open && (
+                    <div className="px-4 sm:px-5 pb-4 sm:pb-5 space-y-3">
+                      <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
                         {program.exercises.map((ex) => {
-                          const isPreviewing =
-                            previewExercise?.programId === program.id &&
-                            previewExercise.exercise.id === ex.id;
+                          const preview = previewExerciseId === ex.id;
                           return (
-                            <div key={ex.id} className="py-1.5 first:pt-0 last:pb-0">
+                            <div key={ex.id} className="py-2.5">
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setPreviewExercise(
-                                    isPreviewing ? null : { programId: program.id, exercise: ex }
-                                  )
-                                }
-                                className="w-full flex items-center justify-between text-xs text-[#A1A1AA] hover:text-white gap-2 text-left transition-colors"
+                                onClick={() => setPreviewExerciseId(preview ? null : ex.id)}
+                                className="w-full flex items-center justify-between gap-3 text-left"
                               >
-                                <span className="truncate">{ex.name}</span>
-                                <span className="font-mono-num text-[#71717A] shrink-0">
+                                <span className="text-sm text-white truncate">{ex.name}</span>
+                                <span className="text-xs text-[#a1a1a1] tabular-nums shrink-0">
                                   {ex.targetSets}×{ex.targetReps}
-                                  {ex.defaultWeightKg > 0 ? ` · ${ex.defaultWeightKg}kg` : ''}
+                                  {ex.rir
+                                    ? exerciseMode(ex) === 'time' || exerciseMode(ex) === 'distance'
+                                      ? ` · ${ex.rir}`
+                                      : ` · RIR ${ex.rir}`
+                                    : ''}
                                 </span>
                               </button>
-                              {isPreviewing && (
-                                <div className="mt-2 space-y-1.5">
-                                  <MuscleDiagram exerciseName={ex.name} compact />
-                                  {ex.notes && (
-                                    <p className="text-[11px] text-[#A1A1AA] px-1">{ex.notes}</p>
+                              {preview && (
+                                <div className="mt-2.5 space-y-2 text-xs">
+                                  {(exerciseMode(ex) === 'weight' || exerciseMode(ex) === 'bodyweight') && (
+                                    <MuscleDiagram exerciseName={ex.name} compact />
+                                  )}
+                                  <div className="grid grid-cols-3 gap-2 text-[11px]">
+                                    <div className="rounded-lg bg-white/[0.04] px-2 py-1.5">
+                                      <span className="text-[#878787] block">
+                                        {exerciseMode(ex) === 'weight' ? 'Charge départ' : 'Suivi'}
+                                      </span>
+                                      <span className="text-white font-semibold">
+                                        {exerciseMode(ex) === 'weight' && ex.defaultWeightKg > 0
+                                          ? `${ex.defaultWeightKg} kg`
+                                          : MODE_LABEL[exerciseMode(ex)]}
+                                      </span>
+                                    </div>
+                                    <div className="rounded-lg bg-white/[0.04] px-2 py-1.5">
+                                      <span className="text-[#878787] block">Repos</span>
+                                      <span className="text-white font-semibold">{ex.restSeconds || 90}s</span>
+                                    </div>
+                                    <div className="rounded-lg bg-white/[0.04] px-2 py-1.5">
+                                      <span className="text-[#878787] block">Tempo</span>
+                                      <span className="text-white font-semibold">{ex.tempo || 'contrôlé'}</span>
+                                    </div>
+                                  </div>
+                                  {ex.notes && <p className="text-[#d4d4d4]">{ex.notes}</p>}
+                                  {ex.progression && (
+                                    <p className="text-[#a1a1a1]">
+                                      <span className="text-[#878787]">Progression : </span>
+                                      {ex.progression}
+                                    </p>
+                                  )}
+                                  {ex.alternatives && ex.alternatives.length > 0 && (
+                                    <p className="text-[#a1a1a1]">
+                                      <span className="text-[#878787]">Alternatives : </span>
+                                      {ex.alternatives.join(' · ')}
+                                    </p>
                                   )}
                                 </div>
                               )}
@@ -585,351 +1296,119 @@ export const SportView: React.FC = () => {
                           );
                         })}
                       </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => startProgram(program)}
-                      className="w-full min-h-[44px] rounded-xl bg-white text-black text-sm font-semibold active:scale-[0.98] transition-transform"
-                    >
-                      Démarrer la séance
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-5">
-              <div className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-4 sm:p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <span className="text-xs text-[#71717A]">Séance en cours</span>
-                    <h2 className="font-display text-2xl font-bold text-white">
-                      {activeProgramName}
-                    </h2>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveProgramId(null);
-                        setActiveExercises([]);
-                      }}
-                      className="min-h-[42px] px-3.5 rounded-xl border border-[#27272A] text-xs font-medium text-[#A1A1AA] hover:text-white"
-                    >
-                      Annuler
-                    </button>
-                    <button
-                      type="button"
-                      onClick={finishWorkout}
-                      disabled={isSaving}
-                      className="min-h-[42px] px-4 rounded-xl bg-white text-black text-xs font-semibold active:scale-[0.98] transition-transform disabled:opacity-50"
-                    >
-                      {isSaving ? 'Enregistrement...' : 'Terminer'}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-3 pt-3 border-t border-[#1F1F1F]">
-                  <div>
-                    <span className="text-[11px] text-[#71717A] block">Durée</span>
-                    <span className="font-mono-num text-xl sm:text-2xl font-bold text-white">
-                      {formatSecondsClock(elapsedSec)}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[11px] text-[#71717A] block">Volume</span>
-                    <span className="font-mono-num text-xl sm:text-2xl font-bold text-white">
-                      {activeSummary.totalVolumeKg.toLocaleString('fr-FR')}
-                      <span className="text-xs text-[#71717A] ml-1">kg</span>
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[11px] text-[#71717A] block">Séries</span>
-                    <span className="font-mono-num text-xl sm:text-2xl font-bold text-white">
-                      {activeSummary.totalSets}
-                      <span className="text-sm text-[#71717A]">/{activeSummary.plannedSets}</span>
-                    </span>
-                  </div>
-                </div>
-
-                <div className="pt-3 border-t border-[#1F1F1F] flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs text-[#A1A1AA]">
-                    <Clock className="w-3.5 h-3.5" />
-                    <span>Repos</span>
-                    <span className="font-mono-num text-sm font-bold text-white">
-                      {restRemaining > 0 ? formatSecondsClock(restRemaining) : 'Prêt'}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {[60, 90, 120].map((sec) => (
-                      <button
-                        key={sec}
-                        type="button"
-                        onClick={() => setRestRemaining(sec)}
-                        className="min-h-[34px] px-2.5 rounded-lg bg-[#111111] border border-[#27272A] text-xs font-mono-num text-[#A1A1AA] hover:text-white hover:border-white transition-colors"
-                      >
-                        {sec}s
-                      </button>
-                    ))}
-                    {restRemaining > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setRestRemaining(0)}
-                        aria-label="Réinitialiser le repos"
-                        className="min-h-[34px] px-2 rounded-lg border border-[#27272A] text-[#71717A] hover:text-white"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-4">
-                {activeExercises.map((exercise, exIdx) => {
-                  const prevBest = lastExerciseMap[exercise.name];
-                  const exMeta = activeExerciseMeta[exercise.id];
-                  const schemaHidden = Boolean(hiddenSchemas[exercise.id]);
-
-                  return (
-                    <div
-                      key={exercise.id}
-                      className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-4 sm:p-5 space-y-3"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <h3 className="font-display text-lg font-semibold text-white truncate">
-                            {exercise.name}
-                          </h3>
-                          <p className="text-xs text-[#71717A] font-mono-num mt-0.5">
-                            {prevBest
-                              ? `Dernière : ${prevBest.weightKg} kg × ${prevBest.reps}`
-                              : 'Première référence'}
-                            {exMeta?.restSeconds ? ` · Repos ${exMeta.restSeconds}s` : ''}
-                          </p>
-                          {exMeta?.notes && (
-                            <p className="text-[11px] text-[#A1A1AA] mt-0.5">{exMeta.notes}</p>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setHiddenSchemas((prev) => ({
-                                ...prev,
-                                [exercise.id]: !prev[exercise.id],
-                              }))
-                            }
-                            aria-label={
-                              schemaHidden
-                                ? 'Afficher le schéma musculaire'
-                                : 'Masquer le schéma musculaire'
-                            }
-                            className="min-h-[36px] px-2.5 rounded-lg border border-[#27272A] bg-[#111111] text-[11px] font-medium text-[#A1A1AA] hover:text-white flex items-center gap-1 transition-colors"
-                          >
-                            {schemaHidden ? (
-                              <Eye className="w-3.5 h-3.5" />
-                            ) : (
-                              <EyeOff className="w-3.5 h-3.5" />
-                            )}
-                            <span className="hidden sm:inline">Schéma</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => addSetToExercise(exIdx)}
-                            className="min-h-[36px] px-3 rounded-lg border border-[#27272A] bg-[#111111] text-xs font-medium text-white hover:border-white transition-colors whitespace-nowrap"
-                          >
-                            + Série
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Anatomical Muscle Schema per Exercise */}
-                      {!schemaHidden && <MuscleDiagram exerciseName={exercise.name} />}
-
-                      <div className="grid grid-cols-12 gap-2 text-[11px] text-[#71717A] px-1 pt-1">
-                        <span className="col-span-2">Série</span>
-                        <span className="col-span-4 text-center">Charge (kg)</span>
-                        <span className="col-span-3 text-center">Reps</span>
-                        <span className="col-span-3 text-right">Fait</span>
-                      </div>
-
-                      <div className="space-y-2">
-                        {exercise.sets.map((set, setIdx) => (
-                          <div
-                            key={set.id}
-                            className={`grid grid-cols-12 gap-2 items-center rounded-xl px-2 py-1.5 border transition-colors ${
-                              set.completed
-                                ? 'bg-[#111111] border-[#3F3F46]'
-                                : 'bg-black border-[#1F1F1F]'
-                            }`}
-                          >
-                            <div className="col-span-2 flex items-center gap-1">
-                              <span className="font-mono-num text-sm font-semibold text-white">
-                                {setIdx + 1}
-                              </span>
-                              {exercise.sets.length > 1 && (
-                                <button
-                                  type="button"
-                                  onClick={() => removeSetFromExercise(exIdx, setIdx)}
-                                  aria-label="Retirer la série"
-                                  className="text-[#52525B] hover:text-white p-1"
-                                >
-                                  <X className="w-3 h-3" />
-                                </button>
-                              )}
-                            </div>
-
-                            <div className="col-span-4">
-                              <input
-                                type="number"
-                                step="0.5"
-                                min="0"
-                                value={set.weightKg}
-                                onChange={(e) =>
-                                  updateSetField(exIdx, setIdx, 'weightKg', Number(e.target.value))
-                                }
-                                className="w-full h-10 rounded-lg bg-[#0A0A0A] border border-[#27272A] text-center font-mono-num text-base font-bold text-white focus:outline-none focus:border-white"
-                              />
-                            </div>
-
-                            <div className="col-span-3">
-                              <input
-                                type="number"
-                                min="0"
-                                value={set.reps}
-                                onChange={(e) =>
-                                  updateSetField(exIdx, setIdx, 'reps', Number(e.target.value))
-                                }
-                                className="w-full h-10 rounded-lg bg-[#0A0A0A] border border-[#27272A] text-center font-mono-num text-base font-bold text-white focus:outline-none focus:border-white"
-                              />
-                            </div>
-
-                            <div className="col-span-3 flex justify-end">
-                              <button
-                                type="button"
-                                onClick={() => toggleSetCompleted(exIdx, setIdx)}
-                                aria-label={`Valider série ${setIdx + 1}`}
-                                className={`min-h-[40px] w-full max-w-[64px] rounded-lg border flex items-center justify-center transition-colors ${
-                                  set.completed
-                                    ? 'bg-white border-white text-black'
-                                    : 'bg-[#111111] border-[#27272A] text-[#71717A] hover:text-white hover:border-white'
-                                }`}
-                              >
-                                <Check className="w-4 h-4 stroke-[2.5]" />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => deleteProgram(program.id)}
+                          aria-label={`Supprimer ${program.name}`}
+                          className="min-h-[44px] min-w-[44px] rounded-xl border border-white/10 text-[#878787] hover:text-white flex items-center justify-center"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openAdapt(program)}
+                          className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-semibold text-white hover:border-white/30 flex items-center gap-1.5"
+                        >
+                          <Ban className="w-3.5 h-3.5" />
+                          Je ne peux pas
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startProgram(program)}
+                          className="flex-1 min-h-[44px] rounded-xl bg-white text-black text-sm font-semibold active:scale-[0.98] transition-transform"
+                        >
+                          Démarrer
+                        </button>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-
-              <form
-                onSubmit={addExerciseToSession}
-                className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-4 flex items-center gap-2.5"
-              >
-                <input
-                  type="text"
-                  value={newExerciseName}
-                  onChange={(e) => setNewExerciseName(e.target.value)}
-                  placeholder="Ajouter un exercice à la séance..."
-                  maxLength={80}
-                  className="flex-1 min-w-0 h-11 px-3 rounded-xl bg-black border border-[#27272A] text-sm text-white placeholder-[#71717A] focus:outline-none focus:border-white"
-                />
-                <button
-                  type="submit"
-                  className="min-h-[44px] px-4 rounded-xl bg-white text-black text-xs font-semibold whitespace-nowrap shrink-0"
-                >
-                  Ajouter
-                </button>
-              </form>
-            </div>
-          )}
-        </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
       )}
 
-      {/* SUBTAB: HISTORY */}
-      {subTab === 'history' && (
+      {/* ============ HISTORIQUE ============ */}
+      {!activeProgramId && subTab === 'history' && (
         <section className="space-y-3">
           {workouts.length === 0 ? (
-            <div className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-10 text-center space-y-2">
-              <Dumbbell className="w-6 h-6 text-[#52525B] mx-auto" />
+            <div className="glass rounded-2xl p-10 text-center space-y-2">
+              <Dumbbell className="w-6 h-6 text-[#555] mx-auto" />
               <p className="text-sm text-white font-medium">Aucune séance enregistrée</p>
-              <p className="text-xs text-[#71717A]">
-                Lancez un programme dans l’onglet Programme pour suivre votre tonnage.
-              </p>
+              <p className="text-xs text-[#878787]">Lance une séance de ton programme pour suivre ton tonnage.</p>
             </div>
           ) : (
             workouts.map((w) => {
-              const isOpen = expandedWorkoutId === w.id;
+              const open = expandedWorkoutId === w.id;
               return (
-                <div
-                  key={w.id}
-                  className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-4 sm:p-5 space-y-3"
-                >
+                <div key={w.id} className="glass rounded-2xl p-4 sm:p-5 space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <button
                       type="button"
-                      onClick={() => setExpandedWorkoutId(isOpen ? null : w.id)}
+                      onClick={() => setExpandedWorkoutId(open ? null : w.id)}
                       className="flex-1 min-w-0 text-left space-y-1"
                     >
-                      <div className="flex items-center gap-2 text-xs text-[#71717A]">
-                        <span>{formatFrenchDate(w.dateKey)}</span>
+                      <div className="flex items-center gap-2 text-xs text-[#878787]">
+                        <span className="capitalize">{formatFrenchDate(w.dateKey)}</span>
                         <span aria-hidden="true">·</span>
-                        <span className="font-mono-num">{formatSecondsClock(w.durationSeconds)}</span>
+                        <span className="tabular-nums">{formatSecondsClock(w.durationSeconds)}</span>
+                        {w.programId.startsWith('adapt_') && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-white/[0.06] text-[10px] text-[#d4d4d4]">alternative</span>
+                        )}
                       </div>
-                      <h3 className="font-display text-lg font-bold text-white truncate">
-                        {w.programName}
-                      </h3>
+                      <h3 className="font-display text-base font-bold text-white truncate">{w.programName}</h3>
                     </button>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <div className="text-right">
-                        <span className="font-mono-num text-lg font-bold text-white block">
-                          {w.totalVolumeKg.toLocaleString('fr-FR')} kg
+                    <div className="flex items-center gap-1 shrink-0">
+                      <div className="text-right mr-1">
+                        <span className="text-base font-bold text-white block tabular-nums">
+                          {w.totalVolumeKg > 0
+                            ? `${w.totalVolumeKg.toLocaleString('fr-FR')} kg`
+                            : (() => {
+                                const km = w.exercises.reduce(
+                                  (a, e) => a + e.sets.filter((s) => s.completed).reduce((b, s) => b + (s.distanceKm || 0), 0),
+                                  0
+                                );
+                                return km > 0 ? `${Math.round(km * 100) / 100} km` : formatSecondsClock(w.durationSeconds);
+                              })()}
                         </span>
-                        <span className="text-[11px] text-[#71717A] font-mono-num">
-                          {w.totalSets} séries
-                        </span>
+                        <span className="text-[11px] text-[#878787] tabular-nums">{w.totalSets} séries</span>
                       </div>
                       <button
                         type="button"
-                        onClick={() => setExpandedWorkoutId(isOpen ? null : w.id)}
+                        onClick={() => setExpandedWorkoutId(open ? null : w.id)}
                         aria-label="Détails de la séance"
-                        className="min-h-[40px] min-w-[40px] flex items-center justify-center text-[#71717A] hover:text-white"
+                        className="min-h-[40px] min-w-[36px] flex items-center justify-center text-[#878787] hover:text-white"
                       >
-                        {isOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                        {open ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                       </button>
                       <button
                         type="button"
-                        onClick={() => deleteWorkoutSession(w.id)}
+                        onClick={() => {
+                          if (window.confirm('Supprimer cette séance de l’historique ?')) deleteWorkoutSession(w.id);
+                        }}
                         aria-label="Supprimer la séance"
-                        className="min-h-[40px] min-w-[40px] flex items-center justify-center text-[#52525B] hover:text-white"
+                        className="min-h-[40px] min-w-[36px] flex items-center justify-center text-[#555] hover:text-white"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
-
-                  {isOpen && (
-                    <div className="pt-3 border-t border-[#1F1F1F] space-y-3">
+                  {open && (
+                    <div className="pt-3 border-t border-white/[0.07] space-y-3">
                       {w.exercises.map((ex) => {
                         const completed = ex.sets.filter((s) => s.completed);
                         return (
                           <div key={ex.id} className="space-y-1">
                             <p className="text-xs font-semibold text-white">{ex.name}</p>
-                            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-mono-num text-[#A1A1AA]">
+                            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-[#a1a1a1] tabular-nums">
                               {completed.length === 0 ? (
-                                <span className="text-[#52525B]">Aucune série validée</span>
+                                <span className="text-[#555]">Aucune série validée</span>
                               ) : (
                                 completed.map((s, idx) => (
                                   <span key={s.id}>
-                                    S{idx + 1}: {s.weightKg}kg×{s.reps}
+                                    S{idx + 1} : {formatSet(s, exerciseMode(ex))}
                                   </span>
                                 ))
                               )}
@@ -946,256 +1425,364 @@ export const SportView: React.FC = () => {
         </section>
       )}
 
-      {/* SUBTAB: STATS */}
-      {subTab === 'stats' && (
-        <div className="space-y-5">
-          <section className="grid grid-cols-3 gap-3">
-            <div className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-4 space-y-1 min-w-0">
-              <span className="text-xs text-[#71717A] block truncate">Séances</span>
-              <span className="font-display text-2xl sm:text-3xl font-bold text-white tabular-nums">
-                {stats.totalSessions}
-              </span>
-            </div>
-            <div className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-4 space-y-1 min-w-0">
-              <span className="text-xs text-[#71717A] block truncate">Tonnage total</span>
-              <span className="font-display text-2xl sm:text-3xl font-bold text-white tabular-nums">
-                {(stats.totalVolume / 1000).toFixed(1)}
-                <span className="text-sm text-[#71717A] ml-1">t</span>
-              </span>
-            </div>
-            <div className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-4 space-y-1 min-w-0">
-              <span className="text-xs text-[#71717A] block truncate">Moy. / séance</span>
-              <span className="font-display text-2xl sm:text-3xl font-bold text-white tabular-nums">
-                {stats.avgVolume.toLocaleString('fr-FR')}
-                <span className="text-xs text-[#71717A] ml-1">kg</span>
-              </span>
-            </div>
-          </section>
-
-          <section className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-base font-semibold text-white">
-                Volume récent (kg)
-              </h2>
-              <span className="text-xs text-[#71717A]">8 dernières séances</span>
-            </div>
-
-            {stats.recentChart.length === 0 ? (
-              <p className="py-8 text-center text-xs text-[#71717A]">
-                Complétez des séances pour afficher la courbe de volume.
-              </p>
-            ) : (
-              <div className="h-44 flex items-end gap-2 pt-4">
-                {stats.recentChart.map((session) => {
-                  const pct = Math.max(8, Math.round((session.totalVolumeKg / stats.maxChartVol) * 100));
-                  return (
-                    <div
-                      key={session.id}
-                      className="flex-1 min-w-0 flex flex-col items-center gap-2 h-full justify-end"
-                    >
-                      <span className="text-[10px] font-mono-num text-[#A1A1AA] truncate max-w-full">
-                        {session.totalVolumeKg > 0 ? session.totalVolumeKg : 0}
-                      </span>
-                      <div className="w-full flex-1 flex items-end">
-                        <div
-                          className="w-full rounded-t-md bg-white transition-all duration-200"
-                          style={{ height: `${pct}%` }}
-                        />
-                      </div>
-                      <span className="text-[10px] text-[#71717A] truncate max-w-full">
-                        {session.dateKey.slice(5)}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          <section className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-5 space-y-3">
-            <div className="flex items-center gap-2">
-              <Trophy className="w-4 h-4 text-[#A1A1AA]" />
-              <h2 className="font-display text-base font-semibold text-white">
-                Records personnels
-              </h2>
-            </div>
-
-            {stats.prList.length === 0 ? (
-              <p className="py-4 text-xs text-[#71717A]">
-                Aucun record enregistré pour le moment.
-              </p>
-            ) : (
-              <div className="divide-y divide-[#1F1F1F]">
-                {stats.prList.map(([name, data]) => (
-                  <div key={name} className="py-3 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-white truncate">{name}</p>
-                      <p className="text-xs text-[#71717A]">{data.sessions} séance(s)</p>
-                    </div>
-                    <div className="text-right font-mono-num shrink-0">
-                      <span className="text-sm font-bold text-white block">{data.maxWeight} kg</span>
-                      <span className="text-[11px] text-[#71717A]">1RM est. {data.est1RM} kg</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        </div>
-      )}
-
-      {/* Program Creation Modal */}
-      {showProgramModal && (
+      {/* ============ MODALE : JE NE PEUX PAS ============ */}
+      {adaptFor && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-4"
-          onClick={() => setShowProgramModal(false)}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4"
+          onClick={() => !adaptLoading && setAdaptFor(null)}
         >
-          <form
-            onSubmit={handleCreateProgram}
+          <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-6 space-y-4"
+            className="w-full max-w-lg max-h-[88dvh] overflow-y-auto rounded-2xl glass-strong p-5 sm:p-6 space-y-4 animate-fade-up"
           >
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-semibold text-white">Nouveau programme</h3>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs text-[#878787]">Séance prévue : {adaptFor.name}</p>
+                <h3 className="font-display text-lg font-bold text-white">
+                  {adaptResult ? 'Séance alternative' : 'Pourquoi tu ne peux pas ?'}
+                </h3>
+              </div>
               <button
                 type="button"
-                onClick={() => setShowProgramModal(false)}
+                onClick={() => setAdaptFor(null)}
+                disabled={adaptLoading}
                 aria-label="Fermer"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center text-[#71717A] hover:text-white"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center text-[#878787] hover:text-white disabled:opacity-40"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-2.5">
-              <label className="col-span-2 space-y-1.5">
-                <span className="text-xs text-[#71717A]">Nom</span>
-                <input
-                  type="text"
-                  value={progName}
-                  onChange={(e) => setProgName(e.target.value)}
-                  placeholder="Ex: Upper Body"
-                  maxLength={80}
-                  required
-                  className="w-full h-11 px-3 rounded-xl bg-[#111111] border border-[#27272A] text-sm text-white placeholder-[#71717A] focus:outline-none focus:border-white"
-                />
-              </label>
-              <label className="space-y-1.5">
-                <span className="text-xs text-[#71717A]">Jour</span>
-                <input
-                  type="text"
-                  value={progDayLabel}
-                  onChange={(e) => setProgDayLabel(e.target.value)}
-                  placeholder="Lundi"
-                  maxLength={40}
-                  className="w-full h-11 px-3 rounded-xl bg-[#111111] border border-[#27272A] text-sm text-white placeholder-[#71717A] focus:outline-none focus:border-white"
-                />
-              </label>
-            </div>
+            {!adaptResult && (
+              <>
+                <div className="flex flex-wrap gap-2">
+                  {REASONS.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => setAdaptReason(r.id)}
+                      className={`min-h-[38px] px-3.5 rounded-full border text-xs font-semibold transition-colors ${
+                        adaptReason === r.id
+                          ? 'bg-white text-black border-white'
+                          : 'bg-white/[0.04] border-white/10 text-[#d4d4d4] hover:border-white/30'
+                      }`}
+                    >
+                      {r.label}
+                    </button>
+                  ))}
+                </div>
 
-            <label className="block space-y-1.5">
-              <span className="text-xs text-[#71717A]">Description courte</span>
-              <input
-                type="text"
-                value={progSubtitle}
-                onChange={(e) => setProgSubtitle(e.target.value)}
-                placeholder="Ex: Pectoraux · Dos · Épaules"
-                maxLength={120}
-                className="w-full h-11 px-3 rounded-xl bg-[#111111] border border-[#27272A] text-sm text-white placeholder-[#71717A] focus:outline-none focus:border-white"
-              />
-            </label>
+                {adaptReason && (
+                  <div className="space-y-3">
+                    {adaptReason === 'short_time' && (
+                      <label className="block space-y-1.5">
+                        <span className="text-xs text-[#878787]">Temps disponible (minutes)</span>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={10}
+                          max={180}
+                          value={adaptMinutes}
+                          onChange={(e) => setAdaptMinutes(e.target.value)}
+                          className={inputCls}
+                        />
+                      </label>
+                    )}
+                    <label className="block space-y-1.5">
+                      <span className="text-xs text-[#878787]">Précise ta situation</span>
+                      <textarea
+                        rows={3}
+                        value={adaptDetails}
+                        onChange={(e) => setAdaptDetails(e.target.value)}
+                        maxLength={400}
+                        placeholder={REASONS.find((r) => r.id === adaptReason)?.hint}
+                        className="w-full p-3 rounded-xl bg-black/40 border border-white/10 text-sm text-white placeholder-[#878787] focus:outline-none focus:border-white/40"
+                      />
+                    </label>
+                  </div>
+                )}
 
-            <label className="block space-y-1.5">
-              <span className="text-xs text-[#71717A]">Exercices (1 par ligne)</span>
-              <textarea
-                rows={4}
-                value={progExercisesText}
-                onChange={(e) => setProgExercisesText(e.target.value)}
-                className="w-full p-3 rounded-xl bg-[#111111] border border-[#27272A] text-sm text-white placeholder-[#71717A] focus:outline-none focus:border-white"
-              />
-            </label>
+                {adaptError && (
+                  <p className="text-xs text-red-300 bg-red-500/10 border border-red-500/20 rounded-xl px-3 py-2">{adaptError}</p>
+                )}
 
-            <button
-              type="submit"
-              className="w-full min-h-[46px] rounded-xl bg-white text-black text-sm font-semibold active:scale-[0.98] transition-transform"
-            >
-              Créer le programme
-            </button>
-          </form>
+                <button
+                  type="button"
+                  onClick={requestAdaptation}
+                  disabled={!adaptReason || adaptLoading || (adaptReason === 'other' && !adaptDetails.trim())}
+                  className="w-full min-h-[48px] rounded-xl bg-white text-black text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
+                >
+                  {adaptLoading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Le coach cherche une alternative…
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-4 h-4" />
+                      Trouver une alternative
+                    </>
+                  )}
+                </button>
+              </>
+            )}
+
+            {adaptResult && (
+              <div className="space-y-4">
+                <div className="space-y-1">
+                  <h4 className="font-display text-xl font-bold text-white">{adaptResult.title}</h4>
+                  <p className="text-xs text-[#a1a1a1]">
+                    {sportEmoji(adaptResult.sport)} {sportLabel(adaptResult.sport, sports)} · {adaptResult.focus} · ~
+                    {adaptResult.estimatedMinutes} min
+                  </p>
+                </div>
+                <p className="text-sm text-[#d4d4d4] leading-relaxed">{adaptResult.explanation}</p>
+                <div className="rounded-xl border border-white/[0.07] divide-y divide-white/[0.06]">
+                  {adaptResult.exercises.map((ex, i) => (
+                    <div key={`${ex.name}_${i}`} className="px-3 py-2.5 space-y-0.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-sm text-white">{ex.name}</span>
+                        <span className="text-xs text-[#a1a1a1] tabular-nums shrink-0">
+                          {ex.sets}×{ex.reps} · {ex.mode === 'time' || ex.mode === 'distance' ? ex.rir : `RIR ${ex.rir}`}
+                        </span>
+                      </div>
+                      {ex.notes && <p className="text-[11px] text-[#878787]">{ex.notes}</p>}
+                    </div>
+                  ))}
+                </div>
+                {adaptResult.weekAdjustment && (
+                  <p className="text-xs text-[#d4d4d4] bg-white/[0.04] border border-white/[0.07] rounded-xl px-3 py-2.5">
+                    <span className="text-[#878787]">Pour la suite de la semaine : </span>
+                    {adaptResult.weekAdjustment}
+                  </p>
+                )}
+                {adaptError && (
+                  <p className="text-xs text-red-300 bg-red-500/10 border border-red-500/20 rounded-xl px-3 py-2">{adaptError}</p>
+                )}
+                <div className="grid grid-cols-[auto_1fr] gap-2">
+                  <button
+                    type="button"
+                    onClick={requestAdaptation}
+                    disabled={adaptLoading}
+                    aria-label="Autre proposition"
+                    className="min-h-[48px] px-4 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-semibold text-white flex items-center gap-1.5 disabled:opacity-40"
+                  >
+                    {adaptLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                    Autre
+                  </button>
+                  <button
+                    type="button"
+                    onClick={startAdapted}
+                    disabled={adaptLoading}
+                    className="min-h-[48px] rounded-xl bg-white text-black text-sm font-semibold disabled:opacity-40"
+                  >
+                    Commencer cette séance
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAdaptResult(null)}
+                  className="w-full text-xs text-[#878787] hover:text-white"
+                >
+                  Changer la raison
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
-      {/* Gemini Program Optimization Modal */}
-      {showOptimizeModal && (
+      {/* ============ MODALE : RÉGÉNÉRER ============ */}
+      {showRegenModal && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/85 backdrop-blur-sm p-4"
-          onClick={() => !optimizing && setShowOptimizeModal(false)}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4"
+          onClick={() => !regenerating && setShowRegenModal(false)}
         >
           <form
-            onSubmit={handleOptimizeWithGemini}
+            onSubmit={handleRegenerate}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-6 space-y-4 pb-safe"
+            className="w-full max-w-md rounded-2xl glass-strong p-6 space-y-4 animate-fade-up"
           >
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-white" />
                 <h3 className="font-display text-lg font-semibold text-white">
-                  Optimiser avec Gemini
+                  {programs.length > 0 ? 'Nouveau bloc avec le coach' : 'Créer mon programme'}
                 </h3>
               </div>
               <button
                 type="button"
-                disabled={optimizing}
-                onClick={() => setShowOptimizeModal(false)}
+                disabled={regenerating}
+                onClick={() => setShowRegenModal(false)}
                 aria-label="Fermer"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center text-[#71717A] hover:text-white disabled:opacity-40"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center text-[#878787] hover:text-white disabled:opacity-40"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="rounded-xl bg-[#111111] border border-[#1F1F1F] p-3.5 space-y-1 text-xs text-[#A1A1AA]">
-              <p>
-                Gemini analyse votre profil, vos <strong className="text-white">{workouts.length} séance(s)</strong> récentes et votre matériel (<strong className="text-white">{profile?.equipment || 'Salle complète'}</strong>) pour reconstruire un split optimisé.
-              </p>
-            </div>
+            <p className="text-xs text-[#a1a1a1] leading-relaxed">
+              Le coach construit un bloc de {BLOCK_WEEKS} semaines (5 semaines de progression + 1 deload) à partir de ton profil,
+              de ton matériel et de tes {workouts.length} séance(s) enregistrées. Ton programme actuel sera remplacé.
+            </p>
 
             <label className="block space-y-1.5">
-              <span className="text-xs text-[#71717A]">
-                Priorité ou précision (optionnel)
-              </span>
+              <span className="text-xs text-[#878787]">Une demande particulière ? (optionnel)</span>
               <textarea
                 rows={3}
-                value={optimizeFocus}
-                onChange={(e) => setOptimizeFocus(e.target.value)}
-                maxLength={240}
-                placeholder="Ex: Mettre plus d’accent sur le haut du dos et les épaules, ou intensifier la surcharge progressive..."
-                className="w-full p-3 rounded-xl bg-black border border-[#27272A] text-sm text-white placeholder-[#71717A] focus:outline-none focus:border-white"
+                value={regenFocus}
+                onChange={(e) => setRegenFocus(e.target.value)}
+                maxLength={300}
+                placeholder="Ex : priorité aux épaules et au dos, je veux progresser au squat, pas de soulevé de terre…"
+                className="w-full p-3 rounded-xl bg-black/40 border border-white/10 text-sm text-white placeholder-[#878787] focus:outline-none focus:border-white/40"
               />
             </label>
 
-            {optimizeError && (
-              <p className="text-xs text-white bg-[#111111] border border-[#3F3F46] rounded-xl px-3 py-2">
-                {optimizeError}
-              </p>
+            {regenError && (
+              <p className="text-xs text-red-300 bg-red-500/10 border border-red-500/20 rounded-xl px-3 py-2">{regenError}</p>
             )}
 
             <button
               type="submit"
-              disabled={optimizing}
-              className="w-full min-h-[46px] rounded-xl bg-white text-black text-sm font-semibold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-50"
+              disabled={regenerating}
+              className="w-full min-h-[48px] rounded-xl bg-white text-black text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
             >
-              {optimizing ? (
+              {regenerating ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Optimisation en cours...</span>
+                  Le coach prépare ton bloc (≈ 1 min)…
                 </>
               ) : (
                 <>
                   <Sparkles className="w-4 h-4" />
-                  <span>Générer le programme optimisé</span>
+                  Générer le programme
                 </>
               )}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* ============ MODALE : MES SPORTS ============ */}
+      {showSportsModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4"
+          onClick={() => setShowSportsModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl glass-strong p-6 space-y-4 animate-fade-up"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display text-lg font-semibold text-white">Mes sports</h3>
+                <p className="text-xs text-[#878787] mt-0.5">
+                  Ajoute tous tes sports. Active « Suivi » pour ceux où tu veux un programme et une progression ; les
+                  autres servent à gérer ta fatigue.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSportsModal(false)}
+                aria-label="Fermer"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center text-[#878787] hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <SportsEditor value={sportsDraft} onChange={setSportsDraft} defaultLevel={profile?.level} />
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => handleSaveSports(false)}
+                disabled={sportsSaving}
+                className="min-h-[46px] rounded-xl bg-white/[0.06] border border-white/10 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                Enregistrer
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSaveSports(true)}
+                disabled={sportsSaving}
+                className="min-h-[46px] rounded-xl bg-white text-black text-sm font-semibold disabled:opacity-50 flex items-center justify-center gap-1.5"
+              >
+                {sportsSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                Enregistrer et régénérer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============ MODALE : SÉANCE MANUELLE ============ */}
+      {showProgramModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4"
+          onClick={() => setShowProgramModal(false)}
+        >
+          <form
+            onSubmit={handleCreateProgram}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl glass-strong p-6 space-y-4 animate-fade-up"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-lg font-semibold text-white">Nouvelle séance</h3>
+              <button
+                type="button"
+                onClick={() => setShowProgramModal(false)}
+                aria-label="Fermer"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center text-[#878787] hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5">
+              <label className="col-span-2 space-y-1.5">
+                <span className="text-xs text-[#878787]">Nom</span>
+                <input
+                  type="text"
+                  value={progName}
+                  onChange={(e) => setProgName(e.target.value)}
+                  placeholder="Ex : Bras & épaules"
+                  maxLength={80}
+                  required
+                  className={inputCls}
+                />
+              </label>
+              <label className="space-y-1.5">
+                <span className="text-xs text-[#878787]">Jour</span>
+                <input
+                  type="text"
+                  value={progDayLabel}
+                  onChange={(e) => setProgDayLabel(e.target.value)}
+                  maxLength={40}
+                  className={inputCls}
+                />
+              </label>
+            </div>
+            <label className="block space-y-1.5">
+              <span className="text-xs text-[#878787]">Description</span>
+              <input
+                type="text"
+                value={progSubtitle}
+                onChange={(e) => setProgSubtitle(e.target.value)}
+                placeholder="Ex : Biceps · Triceps · Épaules"
+                maxLength={120}
+                className={inputCls}
+              />
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-xs text-[#878787]">Exercices (un par ligne)</span>
+              <textarea
+                rows={4}
+                value={progExercisesText}
+                onChange={(e) => setProgExercisesText(e.target.value)}
+                placeholder={'Développé militaire haltères\nCurl incliné\nExtension triceps poulie'}
+                className="w-full p-3 rounded-xl bg-black/40 border border-white/10 text-sm text-white placeholder-[#878787] focus:outline-none focus:border-white/40"
+              />
+            </label>
+            <button type="submit" className="w-full min-h-[46px] rounded-xl bg-white text-black text-sm font-semibold">
+              Créer la séance
             </button>
           </form>
         </div>

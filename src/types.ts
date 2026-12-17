@@ -1,4 +1,4 @@
-export type AppTab = 'dashboard' | 'daily' | 'sport' | 'progress' | 'goals' | 'settings';
+export type AppTab = 'dashboard' | 'sport' | 'nutrition' | 'progress' | 'settings';
 
 export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 
@@ -15,6 +15,21 @@ export type PrimaryGoal =
   | 'maintenance';
 
 export type GoalAutoMetric = 'manual' | 'weight_kg' | 'workouts_count' | 'habits_streak';
+
+/** Un sport pratiqué par l'utilisateur. */
+export interface SportEntry {
+  id: string; // identifiant du catalogue (src/lib/sports.ts) ou "custom_xxx"
+  name: string;
+  /** true = le coach IA programme et suit ce sport ; false = pris en compte pour la fatigue seulement */
+  tracked: boolean;
+  sessionsPerWeek: number;
+  level: FitnessLevel;
+  /** Objectif ou précision libre (ex : "muscle-up", "semi-marathon en 1h45", "hip-hop en club") */
+  goal: string;
+}
+
+/** Façon de noter une série dans le carnet. */
+export type ExerciseMode = 'weight' | 'bodyweight' | 'time' | 'distance';
 
 export interface ReminderSettings {
   hydrationEnabled: boolean;
@@ -47,6 +62,7 @@ export interface UserProfile {
   waterTargetMl: number;
   sleepTargetHours: number;
   reminders: ReminderSettings;
+  sports?: SportEntry[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -60,6 +76,14 @@ export interface ProgramExercise {
   restSeconds?: number;
   muscleGroups?: string[];
   notes?: string;
+  /** Champs ajoutés par le coach IA (tous optionnels pour rester compatibles). */
+  muscles?: string[];
+  mode?: ExerciseMode;
+  sport?: string;
+  rir?: string;
+  tempo?: string;
+  progression?: string;
+  alternatives?: string[];
 }
 
 export interface WorkoutProgram {
@@ -79,12 +103,16 @@ export interface WorkoutSetLog {
   weightKg: number;
   reps: number;
   completed: boolean;
+  durationSec?: number;
+  distanceKm?: number;
 }
 
 export interface WorkoutExerciseLog {
   id: string;
   name: string;
   sets: WorkoutSetLog[];
+  mode?: ExerciseMode;
+  sport?: string;
 }
 
 export interface WorkoutSession {

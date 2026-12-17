@@ -3,6 +3,16 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, Type } from '@google/genai';
+import Anthropic from '@anthropic-ai/sdk';
+import {
+  CoachUnavailableError,
+  adaptSession,
+  generateProgram,
+  getClaude,
+  type CoachProfile,
+  type PlannedSession,
+  type RecentWorkout,
+} from './server/coach.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -280,226 +290,81 @@ async function startServer() {
     }
   });
 
+  app.get('/api/coach/status', (_req, res) => {
+    res.json({ available: Boolean(getClaude()) });
+  });
+
+  const coachError = (res: express.Response, error: unknown, label: string) => {
+    console.error(`${label}:`, error);
+    if (error instanceof CoachUnavailableError) {
+      res.status(503).json({ error: error.message, code: 'coach_unavailable' });
+      return;
+    }
+    if (error instanceof Anthropic.AuthenticationError) {
+      res.status(503).json({
+        error: 'Clé ANTHROPIC_API_KEY invalide. Vérifie-la dans les Secrets d’AI Studio.',
+        code: 'coach_unavailable',
+      });
+      return;
+    }
+    if (error instanceof Anthropic.RateLimitError) {
+      res.status(429).json({ error: 'Coach IA très sollicité, réessaie dans une minute.' });
+      return;
+    }
+    if (error instanceof Anthropic.APIError) {
+      res.status(502).json({ error: `Erreur du coach IA (${error.status ?? 'réseau'}). Réessaie.` });
+      return;
+    }
+    res.status(500).json({
+      error: error instanceof Error ? error.message : 'Erreur du coach IA.',
+    });
+  };
+
   app.post('/api/generate-program', async (req, res) => {
     try {
-      if (!ai) {
-        res.status(503).json({
-          error: 'Service Gemini de génération de programme non configuré sur le serveur.',
-        });
+      const body = (req.body || {}) as {
+        profile?: CoachProfile;
+        focusNote?: string;
+        recentWorkouts?: RecentWorkout[];
+      };
+      const result = await generateProgram({
+        profile: body.profile || {},
+        focusNote: body.focusNote,
+        recentWorkouts: Array.isArray(body.recentWorkouts) ? body.recentWorkouts.slice(0, 12) : [],
+      });
+      res.json(result);
+    } catch (error) {
+      coachError(res, error, 'Program generation error');
+    }
+  });
+
+  app.post('/api/adapt-session', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        profile?: CoachProfile;
+        reason?: string;
+        details?: string;
+        availableMinutes?: number;
+        plannedSession?: PlannedSession;
+        weekProgram?: PlannedSession[];
+        recentWorkouts?: RecentWorkout[];
+      };
+      if (!body.plannedSession || !Array.isArray(body.plannedSession.exercises)) {
+        res.status(400).json({ error: 'Séance prévue manquante.' });
         return;
       }
-
-      const body = req.body as {
-        age?: number;
-        weightKg?: number;
-        heightCm?: number;
-        level?: string;
-        primaryGoal?: string;
-        sessionsPerWeek?: number;
-        sessionDurationMin?: number;
-        equipment?: string;
-        limitations?: string;
-        focusNote?: string;
-        recentWorkouts?: Array<{
-          programName: string;
-          dateKey: string;
-          totalVolumeKg: number;
-          exercises: Array<{ name: string; maxWeightKg: number; bestReps: number }>;
-        }>;
-      };
-
-      const sessionsPerWeek = Math.min(6, Math.max(2, Math.round(Number(body?.sessionsPerWeek || 4))));
-      const sessionDurationMin = Math.min(
-        120,
-        Math.max(20, Math.round(Number(body?.sessionDurationMin || 60)))
-      );
-      const targetExCount = sessionDurationMin <= 35 ? 4 : sessionDurationMin <= 50 ? 5 : 6;
-      const equipment = String(body?.equipment || 'Salle complète').slice(0, 240);
-      const limitations = String(body?.limitations || 'Aucune').slice(0, 240);
-      const focusNote = String(body?.focusNote || '').trim().slice(0, 240);
-      const recentWorkouts = Array.isArray(body?.recentWorkouts)
-        ? body.recentWorkouts.slice(0, 8)
-        : [];
-
-      const historySummary =
-        recentWorkouts.length > 0
-          ? `Historique récent (${recentWorkouts.length} séances) :\n` +
-            recentWorkouts
-              .map(
-                (w) =>
-                  `- ${w.dateKey} (${w.programName}, ${w.totalVolumeKg} kg): ` +
-                  (w.exercises || [])
-                    .slice(0, 6)
-                    .map((e) => `${e.name} ${e.maxWeightKg}kg×${e.bestReps}`)
-                    .join(', ')
-              )
-              .join('\n')
-          : 'Aucun historique de séance enregistré pour le moment.';
-
-      const prompt = `Construis un programme de musculation complet et optimisé en français pour ce profil :
-- Âge : ${Number(body?.age || 26)} ans
-- Poids : ${Number(body?.weightKg || 75)} kg
-- Taille : ${Number(body?.heightCm || 178)} cm
-- Niveau : ${String(body?.level || 'intermediate')}
-- Objectif principal : ${String(body?.primaryGoal || 'muscle_gain')}
-- Fréquence : EXACTEMENT ${sessionsPerWeek} séances par semaine (chaque séance doit avoir un nom, un jour et des exercices complémentaires distincts, aucune séance dupliquée)
-- Durée cible par séance : ${sessionDurationMin} min (environ ${targetExCount} exercices par séance)
-- Matériel disponible : ${equipment}
-- Douleurs / Limitations articulaires : ${limitations || 'Aucune'}
-${focusNote ? `- Demande spécifique d'optimisation : ${focusNote}\n` : ''}
-${historySummary}
-
-RÈGLES STRICTES :
-1. Respecte IMPÉRATIVEMENT le matériel disponible. Si le matériel est à la maison, n'utilise QUE les équipements explicitement listés dans "${equipment}" (jamais de machine à poulie, presse à cuisses ou barre olympique si non listés). Si "Poids du corps", mets defaultWeightKg à 0.
-2. Si une limitation/douleur est mentionnée, remplace tout mouvement à risque par une alternative sûre et précise-le brièvement dans "notes".
-3. Calibre les charges de départ (defaultWeightKg), séries (targetSets), répétitions (targetReps) et repos (restSeconds) selon le niveau, le poids de corps, l'objectif et les performances récentes.
-4. Utilise des noms d'exercices clairs et standards en français (ex: "Développé couché haltères", "Squat bulgare haltères", "Rowing unilatéral haltère", "Tractions pronation", "Élévations latérales élastique").`;
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          systemInstruction:
-            'Tu es un préparateur physique et coach de musculation d’élite (approche minimaliste, scientifique et progressive de type Evolve). Tu conçois des programmes hebdomadaires parfaitement équilibrés sur tous les groupes musculaires, sans jamais prescrire un exercice incompatible avec le matériel ou les blessures de l’athlète.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              rationale: {
-                type: Type.STRING,
-                description:
-                  'Explication concise en français (1 à 2 phrases) de la structure du split et des choix d’optimisation.',
-              },
-              programs: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    name: {
-                      type: Type.STRING,
-                      description: 'Nom court de la séance (ex: "Upper A · Force").',
-                    },
-                    subtitle: {
-                      type: Type.STRING,
-                      description: 'Muscles ciblés séparés par " · ".',
-                    },
-                    dayLabel: {
-                      type: Type.STRING,
-                      description: 'Jour de la semaine (ex: "Lundi").',
-                    },
-                    exercises: {
-                      type: Type.ARRAY,
-                      items: {
-                        type: Type.OBJECT,
-                        properties: {
-                          name: {
-                            type: Type.STRING,
-                            description: 'Nom précis de l’exercice en français.',
-                          },
-                          targetSets: {
-                            type: Type.INTEGER,
-                            description: 'Nombre de séries de travail (2 à 5).',
-                          },
-                          targetReps: {
-                            type: Type.STRING,
-                            description: 'Plage de répétitions (ex: "8-10", "6-8", "45s").',
-                          },
-                          defaultWeightKg: {
-                            type: Type.NUMBER,
-                            description: 'Charge recommandée en kg (0 si poids du corps).',
-                          },
-                          restSeconds: {
-                            type: Type.INTEGER,
-                            description: 'Repos recommandé entre séries en secondes (45 à 180).',
-                          },
-                          notes: {
-                            type: Type.STRING,
-                            description: 'Consigne courte d’exécution ou d’adaptation articulaire.',
-                          },
-                        },
-                        required: [
-                          'name',
-                          'targetSets',
-                          'targetReps',
-                          'defaultWeightKg',
-                          'restSeconds',
-                        ],
-                      },
-                    },
-                  },
-                  required: ['name', 'subtitle', 'dayLabel', 'exercises'],
-                },
-              },
-            },
-            required: ['rationale', 'programs'],
-          },
-        },
+      const result = await adaptSession({
+        profile: body.profile || {},
+        reason: String(body.reason || 'other'),
+        details: body.details,
+        availableMinutes: body.availableMinutes,
+        plannedSession: body.plannedSession,
+        weekProgram: Array.isArray(body.weekProgram) ? body.weekProgram.slice(0, 7) : [],
+        recentWorkouts: Array.isArray(body.recentWorkouts) ? body.recentWorkouts.slice(0, 8) : [],
       });
-
-      const rawText = (response.text || '{}').trim();
-      const parsed = JSON.parse(rawText) as {
-        rationale?: string;
-        programs?: Array<{
-          name?: string;
-          subtitle?: string;
-          dayLabel?: string;
-          exercises?: Array<{
-            name?: string;
-            targetSets?: number;
-            targetReps?: string;
-            defaultWeightKg?: number;
-            restSeconds?: number;
-            notes?: string;
-          }>;
-        }>;
-      };
-
-      const isPureBw = equipment.toLowerCase().includes('poids du corps');
-      const rawPrograms = Array.isArray(parsed.programs) ? parsed.programs.slice(0, 7) : [];
-      if (rawPrograms.length === 0) {
-        throw new Error('Réponse Gemini vide pour le programme.');
-      }
-
-      const normalizedPrograms = rawPrograms.map((prog, pIdx) => ({
-        name: String(prog.name || `Séance ${pIdx + 1}`).trim().slice(0, 80) || `Séance ${pIdx + 1}`,
-        subtitle: String(prog.subtitle || 'Programme optimisé').trim().slice(0, 120),
-        dayLabel: String(prog.dayLabel || `Jour ${pIdx + 1}`).trim().slice(0, 40),
-        order: pIdx,
-        exercises: (Array.isArray(prog.exercises) ? prog.exercises : [])
-          .slice(0, 12)
-          .map((ex) => {
-            const rawWeight = Number(ex.defaultWeightKg || 0);
-            const cleanWeight = isPureBw
-              ? 0
-              : Math.min(400, Math.max(0, Math.round(rawWeight * 2) / 2));
-            const cleanNote = ex.notes ? String(ex.notes).trim().slice(0, 140) : '';
-            return {
-              name: String(ex.name || 'Exercice').trim().slice(0, 80) || 'Exercice',
-              targetSets: Math.min(8, Math.max(1, Math.round(Number(ex.targetSets || 3)))),
-              targetReps: String(ex.targetReps || '8-12').trim().slice(0, 20) || '8-12',
-              defaultWeightKg: cleanWeight,
-              restSeconds: Math.min(240, Math.max(30, Math.round(Number(ex.restSeconds || 90)))),
-              ...(cleanNote ? { notes: cleanNote } : {}),
-            };
-          }),
-      }));
-
-      res.json({
-        rationale: String(
-          parsed.rationale || 'Programme optimisé selon votre profil et votre matériel.'
-        )
-          .trim()
-          .slice(0, 320),
-        programs: normalizedPrograms,
-      });
+      res.json(result);
     } catch (error) {
-      console.error('Program generation error:', error);
-      res.status(500).json({
-        error:
-          error instanceof Error
-            ? error.message
-            : 'Erreur lors de la génération du programme avec Gemini.',
-      });
+      coachError(res, error, 'Adapt session error');
     }
   });
 

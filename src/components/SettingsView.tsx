@@ -152,7 +152,7 @@ export const SettingsView: React.FC = () => {
         <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
           Paramètres
         </h1>
-        <p className="text-xs text-[#71717A]">
+        <p className="text-xs text-[#878787]">
           Profil, configuration des rappels, export JSON et gestion du compte
         </p>
       </div>
@@ -160,8 +160,8 @@ export const SettingsView: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left: Profile, Targets & Reminders */}
         <div className="lg:col-span-7 space-y-5">
-          <section className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-5 space-y-5">
-            <div className="flex items-center justify-between gap-3 pb-4 border-b border-[#1F1F1F]">
+          <section className="rounded-2xl glass p-5 space-y-5">
+            <div className="flex items-center justify-between gap-3 pb-4 border-b border-white/[0.07]">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <UserCheck className="w-4 h-4 text-[#A1A1AA] shrink-0" />
@@ -169,12 +169,12 @@ export const SettingsView: React.FC = () => {
                     {profile?.firstName || user?.displayName || 'Athlète'}
                   </h2>
                 </div>
-                <p className="text-xs text-[#71717A] truncate mt-0.5">{user?.email}</p>
+                <p className="text-xs text-[#878787] truncate mt-0.5">{user?.email}</p>
               </div>
               <button
                 type="button"
                 onClick={signOut}
-                className="min-h-[40px] px-3.5 rounded-xl border border-[#27272A] bg-[#111111] text-xs font-medium text-white flex items-center gap-1.5 hover:border-white transition-colors whitespace-nowrap shrink-0"
+                className="min-h-[40px] px-3.5 rounded-xl border border-white/10 bg-white/[0.06] text-xs font-medium text-white flex items-center gap-1.5 hover:border-white transition-colors whitespace-nowrap shrink-0"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>Déconnexion</span>
@@ -184,20 +184,20 @@ export const SettingsView: React.FC = () => {
             <form onSubmit={handleSaveTargets} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="block space-y-1.5">
-                  <span className="text-xs text-[#71717A]">Prénom</span>
+                  <span className="text-xs text-[#878787]">Prénom</span>
                   <input
                     type="text"
                     value={firstName}
                     onChange={(e) => setFirstName(e.target.value)}
                     maxLength={60}
-                    className="w-full h-11 px-3 rounded-xl bg-[#111111] border border-[#27272A] text-sm text-white focus:outline-none focus:border-white"
+                    className="w-full h-11 px-3 rounded-xl bg-white/[0.06] border border-white/10 text-sm text-white focus:outline-none focus:border-white"
                   />
                 </label>
                 <div className="flex items-end">
                   <button
                     type="button"
                     onClick={() => setShowOnboardingOverride(true)}
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-[#27272A] bg-[#111111] text-xs font-medium text-[#A1A1AA] hover:text-white hover:border-white flex items-center justify-center gap-2 transition-colors"
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-white/10 bg-white/[0.06] text-xs font-medium text-[#A1A1AA] hover:text-white hover:border-white flex items-center justify-center gap-2 transition-colors"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     <span>Recalculer le programme</span>
@@ -207,51 +207,51 @@ export const SettingsView: React.FC = () => {
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <label className="space-y-1.5">
-                  <span className="text-xs text-[#71717A]">Calories (kcal)</span>
+                  <span className="text-xs text-[#878787]">Calories (kcal)</span>
                   <input
                     type="number"
                     min="800"
                     max="10000"
                     value={calorieTarget}
                     onChange={(e) => setCalorieTarget(e.target.value)}
-                    className="w-full h-11 px-3 rounded-xl bg-[#111111] border border-[#27272A] font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
+                    className="w-full h-11 px-3 rounded-xl bg-white/[0.06] border border-white/10 font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
                   />
                 </label>
                 <label className="space-y-1.5">
-                  <span className="text-xs text-[#71717A]">Protéines (g)</span>
+                  <span className="text-xs text-[#878787]">Protéines (g)</span>
                   <input
                     type="number"
                     min="20"
                     max="600"
                     value={proteinTarget}
                     onChange={(e) => setProteinTarget(e.target.value)}
-                    className="w-full h-11 px-3 rounded-xl bg-[#111111] border border-[#27272A] font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
+                    className="w-full h-11 px-3 rounded-xl bg-white/[0.06] border border-white/10 font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
                   />
                 </label>
                 <label className="space-y-1.5">
-                  <span className="text-xs text-[#71717A]">Glucides (g)</span>
+                  <span className="text-xs text-[#878787]">Glucides (g)</span>
                   <input
                     type="number"
                     min="0"
                     max="1500"
                     value={carbsTarget}
                     onChange={(e) => setCarbsTarget(e.target.value)}
-                    className="w-full h-11 px-3 rounded-xl bg-[#111111] border border-[#27272A] font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
+                    className="w-full h-11 px-3 rounded-xl bg-white/[0.06] border border-white/10 font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
                   />
                 </label>
                 <label className="space-y-1.5">
-                  <span className="text-xs text-[#71717A]">Lipides (g)</span>
+                  <span className="text-xs text-[#878787]">Lipides (g)</span>
                   <input
                     type="number"
                     min="10"
                     max="500"
                     value={fatTarget}
                     onChange={(e) => setFatTarget(e.target.value)}
-                    className="w-full h-11 px-3 rounded-xl bg-[#111111] border border-[#27272A] font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
+                    className="w-full h-11 px-3 rounded-xl bg-white/[0.06] border border-white/10 font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
                   />
                 </label>
                 <label className="space-y-1.5">
-                  <span className="text-xs text-[#71717A]">Eau (ml)</span>
+                  <span className="text-xs text-[#878787]">Eau (ml)</span>
                   <input
                     type="number"
                     min="500"
@@ -259,11 +259,11 @@ export const SettingsView: React.FC = () => {
                     step="250"
                     value={waterTargetMl}
                     onChange={(e) => setWaterTargetMl(e.target.value)}
-                    className="w-full h-11 px-3 rounded-xl bg-[#111111] border border-[#27272A] font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
+                    className="w-full h-11 px-3 rounded-xl bg-white/[0.06] border border-white/10 font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
                   />
                 </label>
                 <label className="space-y-1.5">
-                  <span className="text-xs text-[#71717A]">Sommeil (h)</span>
+                  <span className="text-xs text-[#878787]">Sommeil (h)</span>
                   <input
                     type="number"
                     min="3"
@@ -271,7 +271,7 @@ export const SettingsView: React.FC = () => {
                     step="0.5"
                     value={sleepTargetHours}
                     onChange={(e) => setSleepTargetHours(e.target.value)}
-                    className="w-full h-11 px-3 rounded-xl bg-[#111111] border border-[#27272A] font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
+                    className="w-full h-11 px-3 rounded-xl bg-white/[0.06] border border-white/10 font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
                   />
                 </label>
               </div>
@@ -286,7 +286,7 @@ export const SettingsView: React.FC = () => {
           </section>
 
           {/* Reminders Configuration */}
-          <section className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-5 space-y-4">
+          <section className="rounded-2xl glass p-5 space-y-4">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <Bell className="w-4 h-4 text-[#A1A1AA]" />
@@ -304,10 +304,10 @@ export const SettingsView: React.FC = () => {
             </div>
 
             <form onSubmit={handleSaveReminders} className="space-y-3">
-              <div className="p-3.5 rounded-xl bg-[#111111] border border-[#1F1F1F] flex items-center justify-between gap-3">
+              <div className="p-3.5 rounded-xl bg-white/[0.06] border border-white/[0.07] flex items-center justify-between gap-3">
                 <div>
                   <p className="text-sm font-medium text-white">Rappel hydratation</p>
-                  <p className="text-xs text-[#71717A]">Toutes les {reminders.hydrationIntervalHours} heures</p>
+                  <p className="text-xs text-[#878787]">Toutes les {reminders.hydrationIntervalHours} heures</p>
                 </div>
                 <div className="flex items-center gap-2">
                   <select
@@ -315,7 +315,7 @@ export const SettingsView: React.FC = () => {
                     onChange={(e) =>
                       setReminders((r) => ({ ...r, hydrationIntervalHours: Number(e.target.value) }))
                     }
-                    className="h-9 px-2 rounded-lg bg-black border border-[#27272A] font-mono-num text-xs text-white"
+                    className="h-9 px-2 rounded-lg bg-black/40 border border-white/10 font-mono-num text-xs text-white"
                   >
                     {[1, 2, 3, 4].map((h) => (
                       <option key={h} value={h}>
@@ -331,7 +331,7 @@ export const SettingsView: React.FC = () => {
                     className={`min-h-[36px] px-3 rounded-lg border text-xs font-semibold transition-colors ${
                       reminders.hydrationEnabled
                         ? 'bg-white text-black border-white'
-                        : 'bg-black text-[#71717A] border-[#27272A]'
+                        : 'bg-black text-[#878787] border-white/10'
                     }`}
                   >
                     {reminders.hydrationEnabled ? 'Actif' : 'Off'}
@@ -339,17 +339,17 @@ export const SettingsView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-[#111111] border border-[#1F1F1F] flex items-center justify-between gap-3">
+              <div className="p-3.5 rounded-xl bg-white/[0.06] border border-white/[0.07] flex items-center justify-between gap-3">
                 <div>
                   <p className="text-sm font-medium text-white">Rappel séance sport</p>
-                  <p className="text-xs text-[#71717A]">Heure prévue d’entraînement</p>
+                  <p className="text-xs text-[#878787]">Heure prévue d’entraînement</p>
                 </div>
                 <div className="flex items-center gap-2">
                   <input
                     type="time"
                     value={reminders.workoutTime}
                     onChange={(e) => setReminders((r) => ({ ...r, workoutTime: e.target.value }))}
-                    className="h-9 px-2 rounded-lg bg-black border border-[#27272A] font-mono-num text-xs text-white"
+                    className="h-9 px-2 rounded-lg bg-black/40 border border-white/10 font-mono-num text-xs text-white"
                   />
                   <button
                     type="button"
@@ -359,7 +359,7 @@ export const SettingsView: React.FC = () => {
                     className={`min-h-[36px] px-3 rounded-lg border text-xs font-semibold transition-colors ${
                       reminders.workoutEnabled
                         ? 'bg-white text-black border-white'
-                        : 'bg-black text-[#71717A] border-[#27272A]'
+                        : 'bg-black text-[#878787] border-white/10'
                     }`}
                   >
                     {reminders.workoutEnabled ? 'Actif' : 'Off'}
@@ -367,17 +367,17 @@ export const SettingsView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-[#111111] border border-[#1F1F1F] flex items-center justify-between gap-3">
+              <div className="p-3.5 rounded-xl bg-white/[0.06] border border-white/[0.07] flex items-center justify-between gap-3">
                 <div>
                   <p className="text-sm font-medium text-white">Rappel coucher</p>
-                  <p className="text-xs text-[#71717A]">Préparation au sommeil</p>
+                  <p className="text-xs text-[#878787]">Préparation au sommeil</p>
                 </div>
                 <div className="flex items-center gap-2">
                   <input
                     type="time"
                     value={reminders.sleepTime}
                     onChange={(e) => setReminders((r) => ({ ...r, sleepTime: e.target.value }))}
-                    className="h-9 px-2 rounded-lg bg-black border border-[#27272A] font-mono-num text-xs text-white"
+                    className="h-9 px-2 rounded-lg bg-black/40 border border-white/10 font-mono-num text-xs text-white"
                   />
                   <button
                     type="button"
@@ -385,7 +385,7 @@ export const SettingsView: React.FC = () => {
                     className={`min-h-[36px] px-3 rounded-lg border text-xs font-semibold transition-colors ${
                       reminders.sleepEnabled
                         ? 'bg-white text-black border-white'
-                        : 'bg-black text-[#71717A] border-[#27272A]'
+                        : 'bg-black text-[#878787] border-white/10'
                     }`}
                   >
                     {reminders.sleepEnabled ? 'Actif' : 'Off'}
@@ -395,7 +395,7 @@ export const SettingsView: React.FC = () => {
 
               <button
                 type="submit"
-                className="w-full min-h-[44px] rounded-xl bg-[#111111] border border-[#27272A] hover:border-white text-white text-xs font-semibold transition-colors"
+                className="w-full min-h-[44px] rounded-xl bg-white/[0.06] border border-white/10 hover:border-white text-white text-xs font-semibold transition-colors"
               >
                 {remindersSaved ? 'Rappels enregistrés' : 'Enregistrer les rappels'}
               </button>
@@ -405,7 +405,7 @@ export const SettingsView: React.FC = () => {
 
         {/* Right: PWA, Export, Security & Account Deletion */}
         <div className="lg:col-span-5 space-y-5">
-          <section className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-5 space-y-4">
+          <section className="rounded-2xl glass p-5 space-y-4">
             <div className="flex items-center gap-2">
               <Smartphone className="w-4 h-4 text-[#A1A1AA]" />
               <h2 className="font-display text-lg font-semibold text-white">Application iPhone &amp; PWA</h2>
@@ -416,7 +416,7 @@ export const SettingsView: React.FC = () => {
             <PWAInstallButton />
           </section>
 
-          <section className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-5 space-y-4">
+          <section className="rounded-2xl glass p-5 space-y-4">
             <div className="flex items-center gap-2">
               <Download className="w-4 h-4 text-[#A1A1AA]" />
               <h2 className="font-display text-lg font-semibold text-white">Export JSON complet</h2>
@@ -424,7 +424,7 @@ export const SettingsView: React.FC = () => {
             <p className="text-xs text-[#A1A1AA] leading-relaxed">
               Téléchargez toutes vos données (séances, programmes, habitudes, sommeil, repas, mensurations, objectifs et tâches).
             </p>
-            <div className="text-xs font-mono-num text-[#71717A] flex flex-wrap gap-x-3 gap-y-1">
+            <div className="text-xs font-mono-num text-[#878787] flex flex-wrap gap-x-3 gap-y-1">
               <span>{workouts.length} séances</span>
               <span>·</span>
               <span>{meals.length} repas</span>
@@ -436,25 +436,25 @@ export const SettingsView: React.FC = () => {
             <button
               type="button"
               onClick={handleExportJson}
-              className="w-full min-h-[46px] rounded-xl bg-[#111111] border border-[#27272A] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:border-white transition-colors"
+              className="w-full min-h-[46px] rounded-xl bg-white/[0.06] border border-white/10 text-white text-sm font-semibold flex items-center justify-center gap-2 hover:border-white transition-colors"
             >
               <Download className="w-4 h-4" />
               <span>Exporter en JSON</span>
             </button>
           </section>
 
-          <section className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-5 space-y-4">
+          <section className="rounded-2xl glass p-5 space-y-4">
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-[#A1A1AA]" />
               <h2 className="font-display text-base font-semibold text-white">Sécurité &amp; Suppression</h2>
             </div>
-            <p className="text-xs text-[#71717A] leading-relaxed">
+            <p className="text-xs text-[#878787] leading-relaxed">
               Données isolées sous votre identifiant Firebase ({user?.uid.slice(0, 8)}...). Vous pouvez supprimer définitivement votre compte et l’ensemble de vos archives à tout moment.
             </p>
             <button
               type="button"
               onClick={() => setShowDeleteModal(true)}
-              className="w-full min-h-[44px] rounded-xl border border-[#27272A] bg-black text-xs font-semibold text-[#A1A1AA] hover:text-white hover:border-white flex items-center justify-center gap-2 transition-colors"
+              className="w-full min-h-[44px] rounded-xl border border-white/10 bg-black text-xs font-semibold text-[#A1A1AA] hover:text-white hover:border-white flex items-center justify-center gap-2 transition-colors"
             >
               <Trash2 className="w-4 h-4" />
               <span>Supprimer mon compte</span>
@@ -472,7 +472,7 @@ export const SettingsView: React.FC = () => {
           <form
             onSubmit={handleConfirmDeleteAccount}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl bg-[#0A0A0A] border border-[#27272A] p-6 space-y-4"
+            className="w-full max-w-md rounded-2xl glass p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-display text-lg font-bold text-white">
@@ -482,7 +482,7 @@ export const SettingsView: React.FC = () => {
                 type="button"
                 onClick={() => setShowDeleteModal(false)}
                 aria-label="Fermer"
-                className="min-h-[38px] min-w-[38px] flex items-center justify-center text-[#71717A] hover:text-white"
+                className="min-h-[38px] min-w-[38px] flex items-center justify-center text-[#878787] hover:text-white"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -497,7 +497,7 @@ export const SettingsView: React.FC = () => {
               value={deleteConfirmText}
               onChange={(e) => setDeleteConfirmText(e.target.value)}
               placeholder="SUPPRIMER"
-              className="w-full h-11 px-3 rounded-xl bg-black border border-[#27272A] text-sm font-mono-num text-white focus:outline-none focus:border-white"
+              className="w-full h-11 px-3 rounded-xl bg-black/40 border border-white/10 text-sm font-mono-num text-white focus:outline-none focus:border-white"
               required
             />
 
@@ -507,7 +507,7 @@ export const SettingsView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowDeleteModal(false)}
-                className="min-h-[44px] rounded-xl border border-[#27272A] text-xs font-medium text-white"
+                className="min-h-[44px] rounded-xl border border-white/10 text-xs font-medium text-white"
               >
                 Annuler
               </button>

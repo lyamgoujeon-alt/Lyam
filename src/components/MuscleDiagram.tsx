@@ -24,7 +24,7 @@ export interface ExerciseMuscleInfo {
   secondaryLabels: string[];
 }
 
-const MUSCLE_LABELS: Record<MuscleId, string> = {
+export const MUSCLE_LABELS: Record<MuscleId, string> = {
   chest: 'Pectoraux',
   front_delts: 'Épaules ant.',
   rear_delts: 'Arrière d’épaules',
@@ -198,7 +198,7 @@ export const MuscleDiagram: React.FC<MuscleDiagramProps> = ({ exerciseName, comp
 
   return (
     <div
-      className={`rounded-xl bg-black border border-[#1F1F1F] ${
+      className={`rounded-xl bg-black/40 border border-white/[0.07] ${
         compact ? 'p-3' : 'p-3.5'
       } flex flex-col sm:flex-row sm:items-center gap-3.5`}
     >
@@ -342,7 +342,7 @@ export const MuscleDiagram: React.FC<MuscleDiagramProps> = ({ exerciseName, comp
               strokeWidth="0.9"
             />
           </svg>
-          <span className="text-[9px] font-mono-num uppercase tracking-wider text-[#71717A]">
+          <span className="text-[9px] font-mono-num uppercase tracking-wider text-[#878787]">
             Face
           </span>
         </div>
@@ -504,7 +504,7 @@ export const MuscleDiagram: React.FC<MuscleDiagramProps> = ({ exerciseName, comp
               strokeWidth="0.9"
             />
           </svg>
-          <span className="text-[9px] font-mono-num uppercase tracking-wider text-[#71717A]">
+          <span className="text-[9px] font-mono-num uppercase tracking-wider text-[#878787]">
             Dos
           </span>
         </div>

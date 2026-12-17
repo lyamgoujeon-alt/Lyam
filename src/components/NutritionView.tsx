@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Camera, Plus, Trash2, Utensils, X } from 'lucide-react';
 import { useLifeTrader } from '../context/LifeTraderContext';
 import type { MealType } from '../types';
+import { HydrationCard } from './WellnessCards';
 
 const MEAL_SECTIONS: Array<{ id: MealType; label: string }> = [
   { id: 'breakfast', label: 'Petit-déjeuner' },
@@ -176,7 +177,7 @@ export const NutritionView: React.FC = () => {
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
             Nutrition
           </h1>
-          <p className="text-xs text-[#71717A]">Journal calorique et macronutriments</p>
+          <p className="text-xs text-[#878787]">Journal calorique et macronutriments</p>
         </div>
         <button
           type="button"
@@ -189,20 +190,20 @@ export const NutritionView: React.FC = () => {
       </div>
 
       {/* Macro Hero Card */}
-      <section className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-5 space-y-5">
+      <section className="rounded-2xl glass p-5 space-y-5">
         <div className="flex flex-wrap items-baseline justify-between gap-4">
           <div>
-            <span className="text-xs text-[#71717A] block">Calories consommées</span>
+            <span className="text-xs text-[#878787] block">Calories consommées</span>
             <div className="font-display text-4xl sm:text-5xl font-bold text-white tabular-nums mt-1">
               {totals.calories.toLocaleString('fr-FR')}
-              <span className="text-lg text-[#71717A] font-medium ml-2">
+              <span className="text-lg text-[#878787] font-medium ml-2">
                 / {calTarget.toLocaleString('fr-FR')} kcal
               </span>
             </div>
           </div>
 
           <div className="text-left sm:text-right">
-            <span className="text-xs text-[#71717A] block">
+            <span className="text-xs text-[#878787] block">
               {calRemaining >= 0 ? 'Restant' : 'Dépassement'}
             </span>
             <span className="font-mono-num text-2xl font-bold text-white">
@@ -211,14 +212,14 @@ export const NutritionView: React.FC = () => {
           </div>
         </div>
 
-        <div className="h-1.5 w-full rounded-full bg-[#1F1F1F] overflow-hidden">
+        <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
           <div
             className="h-full bg-white transition-all duration-200"
             style={{ width: `${calPct}%` }}
           />
         </div>
 
-        <div className="grid grid-cols-3 gap-4 pt-2 border-t border-[#1F1F1F]">
+        <div className="grid grid-cols-3 gap-4 pt-2 border-t border-white/[0.07]">
           {[
             { label: 'Protéines', val: totals.protein, target: protTarget },
             { label: 'Glucides', val: totals.carbs, target: carbsTarget },
@@ -227,12 +228,12 @@ export const NutritionView: React.FC = () => {
             const pct = Math.min(100, Math.round((macro.val / Math.max(1, macro.target)) * 100));
             return (
               <div key={macro.label} className="space-y-1.5 min-w-0">
-                <span className="text-xs text-[#71717A] block truncate">{macro.label}</span>
+                <span className="text-xs text-[#878787] block truncate">{macro.label}</span>
                 <div className="font-mono-num text-base sm:text-lg font-bold text-white truncate">
                   {macro.val}
-                  <span className="text-xs text-[#71717A] font-normal">/{macro.target}g</span>
+                  <span className="text-xs text-[#878787] font-normal">/{macro.target}g</span>
                 </div>
-                <div className="h-1 w-full rounded-full bg-[#1F1F1F] overflow-hidden">
+                <div className="h-1 w-full rounded-full bg-white/10 overflow-hidden">
                   <div className="h-full bg-white" style={{ width: `${pct}%` }} />
                 </div>
               </div>
@@ -240,6 +241,8 @@ export const NutritionView: React.FC = () => {
           })}
         </div>
       </section>
+
+      <HydrationCard dateKey={selectedDate} />
 
       {/* Meal Sections */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -250,14 +253,14 @@ export const NutritionView: React.FC = () => {
           return (
             <section
               key={section.id}
-              className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-5 space-y-3"
+              className="rounded-2xl glass p-5 space-y-3"
             >
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#1F1F1F]">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.07]">
                 <div>
                   <h2 className="font-display text-base font-semibold text-white">
                     {section.label}
                   </h2>
-                  <p className="text-xs font-mono-num text-[#71717A]">
+                  <p className="text-xs font-mono-num text-[#878787]">
                     {sectionCal.toLocaleString('fr-FR')} kcal
                   </p>
                 </div>
@@ -265,7 +268,7 @@ export const NutritionView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => openModal(section.id)}
-                  className="min-h-[40px] px-3 rounded-xl border border-[#27272A] bg-[#111111] text-xs font-medium text-white flex items-center gap-1.5 hover:border-white transition-colors whitespace-nowrap"
+                  className="min-h-[40px] px-3 rounded-xl border border-white/10 bg-white/[0.06] text-xs font-medium text-white flex items-center gap-1.5 hover:border-white transition-colors whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Ajouter</span>
@@ -278,14 +281,14 @@ export const NutritionView: React.FC = () => {
                   <span>Aucun aliment enregistré</span>
                 </div>
               ) : (
-                <div className="divide-y divide-[#1F1F1F]">
+                <div className="divide-y divide-white/[0.06]">
                   {items.map((item) => (
                     <div key={item.id} className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3">
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-white truncate">
                           {item.name}
                         </p>
-                        <p className="text-xs font-mono-num text-[#71717A] truncate mt-0.5">
+                        <p className="text-xs font-mono-num text-[#878787] truncate mt-0.5">
                           {item.portion} · {item.protein}g P · {item.carbs}g G · {item.fat}g L
                           {item.analyzedByAi ? ' · Photo' : ''}
                         </p>
@@ -321,7 +324,7 @@ export const NutritionView: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-5 sm:p-6 space-y-5"
+            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl glass p-5 sm:p-6 space-y-5"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-display text-lg font-semibold text-white">
@@ -331,21 +334,21 @@ export const NutritionView: React.FC = () => {
                 type="button"
                 onClick={() => setModalMealType(null)}
                 aria-label="Fermer"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center text-[#71717A] hover:text-white"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center text-[#878787] hover:text-white"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {/* Meal slot switcher */}
-            <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-black border border-[#1F1F1F]">
+            <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-black/40 border border-white/[0.07]">
               {MEAL_SECTIONS.map((sec) => (
                 <button
                   key={sec.id}
                   type="button"
                   onClick={() => setModalMealType(sec.id)}
                   className={`min-h-[36px] rounded-lg text-[11px] font-medium truncate px-1 transition-colors ${
-                    modalMealType === sec.id ? 'bg-white text-black' : 'text-[#71717A] hover:text-white'
+                    modalMealType === sec.id ? 'bg-white text-black' : 'text-[#878787] hover:text-white'
                   }`}
                 >
                   {sec.label}
@@ -354,11 +357,11 @@ export const NutritionView: React.FC = () => {
             </div>
 
             {/* Photo Analyzer */}
-            <div className="rounded-xl bg-[#111111] border border-[#27272A] p-4 space-y-2.5">
+            <div className="rounded-xl bg-white/[0.06] border border-white/10 p-4 space-y-2.5">
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <p className="text-sm font-semibold text-white">Analyse par photo</p>
-                  <p className="text-xs text-[#71717A]">
+                  <p className="text-xs text-[#878787]">
                     Estime automatiquement calories et macros d’une assiette
                   </p>
                 </div>
@@ -393,7 +396,7 @@ export const NutritionView: React.FC = () => {
                   placeholder="Nom de l’aliment ou repas"
                   maxLength={100}
                   required
-                  className="sm:col-span-2 h-11 px-3 rounded-xl bg-black border border-[#27272A] text-sm text-white placeholder-[#71717A] focus:outline-none focus:border-white"
+                  className="sm:col-span-2 h-11 px-3 rounded-xl bg-black/40 border border-white/10 text-sm text-white placeholder-[#878787] focus:outline-none focus:border-white"
                 />
                 <input
                   type="text"
@@ -401,13 +404,13 @@ export const NutritionView: React.FC = () => {
                   onChange={(e) => setPortion(e.target.value)}
                   placeholder="Portion"
                   maxLength={60}
-                  className="h-11 px-3 rounded-xl bg-black border border-[#27272A] text-sm text-white placeholder-[#71717A] focus:outline-none focus:border-white"
+                  className="h-11 px-3 rounded-xl bg-black/40 border border-white/10 text-sm text-white placeholder-[#878787] focus:outline-none focus:border-white"
                 />
               </div>
 
               <div className="grid grid-cols-4 gap-2">
                 <label className="space-y-1">
-                  <span className="text-[11px] text-[#71717A] block">kcal</span>
+                  <span className="text-[11px] text-[#878787] block">kcal</span>
                   <input
                     type="number"
                     min="0"
@@ -415,40 +418,40 @@ export const NutritionView: React.FC = () => {
                     onChange={(e) => setCalories(e.target.value)}
                     placeholder="0"
                     required
-                    className="w-full h-11 px-2 rounded-xl bg-black border border-[#27272A] text-center font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
+                    className="w-full h-11 px-2 rounded-xl bg-black/40 border border-white/10 text-center font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[11px] text-[#71717A] block">Prot (g)</span>
+                  <span className="text-[11px] text-[#878787] block">Prot (g)</span>
                   <input
                     type="number"
                     min="0"
                     value={protein}
                     onChange={(e) => setProtein(e.target.value)}
                     placeholder="0"
-                    className="w-full h-11 px-2 rounded-xl bg-black border border-[#27272A] text-center font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
+                    className="w-full h-11 px-2 rounded-xl bg-black/40 border border-white/10 text-center font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[11px] text-[#71717A] block">Gluc (g)</span>
+                  <span className="text-[11px] text-[#878787] block">Gluc (g)</span>
                   <input
                     type="number"
                     min="0"
                     value={carbs}
                     onChange={(e) => setCarbs(e.target.value)}
                     placeholder="0"
-                    className="w-full h-11 px-2 rounded-xl bg-black border border-[#27272A] text-center font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
+                    className="w-full h-11 px-2 rounded-xl bg-black/40 border border-white/10 text-center font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[11px] text-[#71717A] block">Lip (g)</span>
+                  <span className="text-[11px] text-[#878787] block">Lip (g)</span>
                   <input
                     type="number"
                     min="0"
                     value={fat}
                     onChange={(e) => setFat(e.target.value)}
                     placeholder="0"
-                    className="w-full h-11 px-2 rounded-xl bg-black border border-[#27272A] text-center font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
+                    className="w-full h-11 px-2 rounded-xl bg-black/40 border border-white/10 text-center font-mono-num text-sm font-bold text-white focus:outline-none focus:border-white"
                   />
                 </label>
               </div>
@@ -462,18 +465,18 @@ export const NutritionView: React.FC = () => {
             </form>
 
             {/* Quick Staples */}
-            <div className="space-y-2 pt-2 border-t border-[#1F1F1F]">
-              <span className="text-xs text-[#71717A] block">Ajout rapide</span>
+            <div className="space-y-2 pt-2 border-t border-white/[0.07]">
+              <span className="text-xs text-[#878787] block">Ajout rapide</span>
               <div className="grid grid-cols-2 gap-2">
                 {QUICK_FOODS.map((food) => (
                   <button
                     key={food.name}
                     type="button"
                     onClick={() => handleQuickAdd(food)}
-                    className="min-h-[48px] p-2.5 rounded-xl bg-[#111111] border border-[#1F1F1F] hover:border-[#3F3F46] text-left transition-colors"
+                    className="min-h-[48px] p-2.5 rounded-xl bg-white/[0.06] border border-white/[0.07] hover:border-white/20 text-left transition-colors"
                   >
                     <p className="text-xs font-medium text-white truncate">{food.name}</p>
-                    <p className="text-[11px] font-mono-num text-[#71717A] truncate">
+                    <p className="text-[11px] font-mono-num text-[#878787] truncate">
                       {food.portion} · {food.calories} kcal
                     </p>
                   </button>

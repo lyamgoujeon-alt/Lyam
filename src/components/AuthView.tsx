@@ -8,7 +8,7 @@ export const AuthView: React.FC = () => {
   const { signInWithGoogle, authError } = useLifeTrader();
 
   return (
-    <div className="min-h-[100dvh] bg-black text-white pt-safe pb-safe">
+    <div className="min-h-[100dvh] text-white pt-safe pb-safe">
       <div className="min-h-[100dvh] flex flex-col justify-between px-6 py-8 max-w-xl mx-auto">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2.5">
@@ -26,27 +26,27 @@ export const AuthView: React.FC = () => {
             Discipline mesurée. Chaque jour.
           </h1>
           <p className="text-base text-[#A1A1AA] leading-relaxed max-w-md">
-            Carnet de musculation, programme adapté, habitudes, hydratation, sommeil, nutrition et progression corporelle dans une interface monochrome sans distraction.
+            Coach IA multi-sport, séances adaptables, nutrition, hydratation, sommeil et progression corporelle, dans une interface épurée.
           </p>
         </div>
 
-        <div className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] divide-y divide-[#1F1F1F]">
+        <div className="rounded-2xl glass divide-y divide-white/[0.06]">
           <div className="p-4 flex items-center justify-between gap-4">
-            <span className="text-sm text-white font-medium">Programme &amp; Sport</span>
-            <span className="text-xs text-[#71717A] font-mono-num">Séries · Charges · Volume</span>
+            <span className="text-sm text-white font-medium">Sport</span>
+            <span className="text-xs text-[#878787] font-mono-num">Coach IA · Tous les sports</span>
           </div>
           <div className="p-4 flex items-center justify-between gap-4">
-            <span className="text-sm text-white font-medium">Tracker quotidien &amp; Nutrition</span>
-            <span className="text-xs text-[#71717A] font-mono-num">Habitudes · Eau · Photo IA</span>
+            <span className="text-sm text-white font-medium">Nutrition</span>
+            <span className="text-xs text-[#878787] font-mono-num">Repas · Photo IA · Eau</span>
           </div>
           <div className="p-4 flex items-center justify-between gap-4">
-            <span className="text-sm text-white font-medium">Progression &amp; Objectifs</span>
-            <span className="text-xs text-[#71717A] font-mono-num">Poids · Mesures · Avant/Après</span>
+            <span className="text-sm text-white font-medium">Progrès</span>
+            <span className="text-xs text-[#878787] font-mono-num">Poids · Mesures · Avant/Après</span>
           </div>
         </div>
 
         {authError && (
-          <div className="rounded-xl bg-[#111111] border border-[#3F3F46] px-4 py-3 text-sm text-white">
+          <div className="rounded-xl bg-white/[0.06] border border-white/20 px-4 py-3 text-sm text-white">
             {authError}
           </div>
         )}
@@ -60,14 +60,14 @@ export const AuthView: React.FC = () => {
             <span>Continuer avec Google</span>
             <ArrowRight className="w-4 h-4" />
           </button>
-          <div className="flex items-center justify-center gap-2 text-xs text-[#71717A]">
+          <div className="flex items-center justify-center gap-2 text-xs text-[#878787]">
             <ShieldCheck className="w-3.5 h-3.5" />
             <span>Synchronisation chiffrée via Firebase</span>
           </div>
         </div>
       </main>
 
-      <footer className="text-xs text-[#71717A] flex items-center justify-between">
+      <footer className="text-xs text-[#878787] flex items-center justify-between">
         <span>LifeTracker</span>
         <span>PWA Mobile-First</span>
       </footer>

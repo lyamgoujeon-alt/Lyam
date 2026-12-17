@@ -15,8 +15,9 @@ import {
 import { useLifeTrader } from '../context/LifeTraderContext';
 import { formatFrenchDate, toDateKey } from '../lib/date';
 import type { PhysiqueAnalysis, ProgressPhoto } from '../types';
+import { PerformanceStats } from './PerformanceStats';
 
-type ProgressSubTab = 'metrics' | 'photos';
+type ProgressSubTab = 'metrics' | 'performance' | 'photos';
 
 async function compressProgressPhoto(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -195,26 +196,35 @@ export const ProgressView: React.FC = () => {
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
             Progression
           </h1>
-          <p className="text-xs text-[#71717A]">
-            Poids, mensurations, photos et évaluation physique Evolve
+          <p className="text-xs text-[#878787]">
+            Poids, performances, photos et évaluation physique
           </p>
         </div>
 
-        <div className="grid grid-cols-2 p-1 rounded-xl bg-[#0A0A0A] border border-[#1F1F1F]">
+        <div className="grid grid-cols-3 p-1 rounded-xl glass self-start sm:self-auto">
           <button
             type="button"
             onClick={() => setSubTab('metrics')}
             className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-              subTab === 'metrics' ? 'bg-white text-black' : 'text-[#71717A] hover:text-white'
+              subTab === 'metrics' ? 'bg-white text-black' : 'text-[#878787] hover:text-white'
             }`}
           >
-            Poids &amp; Mesures
+            Poids
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('performance')}
+            className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              subTab === 'performance' ? 'bg-white text-black' : 'text-[#878787] hover:text-white'
+            }`}
+          >
+            Perfs
           </button>
           <button
             type="button"
             onClick={() => setSubTab('photos')}
             className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-              subTab === 'photos' ? 'bg-white text-black' : 'text-[#71717A] hover:text-white'
+              subTab === 'photos' ? 'bg-white text-black' : 'text-[#878787] hover:text-white'
             }`}
           >
             Photos ({progressPhotos.length})
@@ -226,28 +236,28 @@ export const ProgressView: React.FC = () => {
         <div className="space-y-5">
           {/* KPI Strip */}
           <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-4 space-y-1">
-              <span className="text-xs text-[#71717A] block">Poids actuel</span>
+            <div className="rounded-2xl glass p-4 space-y-1">
+              <span className="text-xs text-[#878787] block">Poids actuel</span>
               <span className="font-display text-3xl font-bold text-white tabular-nums">
                 {currentWeight.toFixed(1)}
-                <span className="text-sm text-[#71717A] ml-1">kg</span>
+                <span className="text-sm text-[#878787] ml-1">kg</span>
               </span>
             </div>
-            <div className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-4 space-y-1">
-              <span className="text-xs text-[#71717A] block">Évolution totale</span>
+            <div className="rounded-2xl glass p-4 space-y-1">
+              <span className="text-xs text-[#878787] block">Évolution totale</span>
               <span className="font-display text-3xl font-bold text-white tabular-nums">
                 {weightDelta > 0 ? `+${weightDelta}` : weightDelta}
-                <span className="text-sm text-[#71717A] ml-1">kg</span>
+                <span className="text-sm text-[#878787] ml-1">kg</span>
               </span>
             </div>
-            <div className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-4 space-y-1">
-              <span className="text-xs text-[#71717A] block">Tour de taille</span>
+            <div className="rounded-2xl glass p-4 space-y-1">
+              <span className="text-xs text-[#878787] block">Tour de taille</span>
               <span className="font-display text-3xl font-bold text-white tabular-nums">
                 {latestMetric?.waistCm ? `${latestMetric.waistCm} cm` : '—'}
               </span>
             </div>
-            <div className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-4 space-y-1">
-              <span className="text-xs text-[#71717A] block">Masse grasse</span>
+            <div className="rounded-2xl glass p-4 space-y-1">
+              <span className="text-xs text-[#878787] block">Masse grasse</span>
               <span className="font-display text-3xl font-bold text-white tabular-nums">
                 {latestMetric?.bodyFatPct ? `${latestMetric.bodyFatPct}%` : '—'}
               </span>
@@ -255,7 +265,7 @@ export const ProgressView: React.FC = () => {
           </section>
 
           {/* Weight Chart + Add Button */}
-          <section className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-5 space-y-4">
+          <section className="rounded-2xl glass p-5 space-y-4">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <Scale className="w-4 h-4 text-[#A1A1AA]" />
@@ -276,7 +286,7 @@ export const ProgressView: React.FC = () => {
             {showMetricForm && (
               <form
                 onSubmit={handleAddMetric}
-                className="p-4 rounded-xl bg-[#111111] border border-[#27272A] space-y-4"
+                className="p-4 rounded-xl bg-white/[0.06] border border-white/10 space-y-4"
               >
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-white">
@@ -285,7 +295,7 @@ export const ProgressView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setShowMetricForm(false)}
-                    className="text-[#71717A] hover:text-white"
+                    className="text-[#878787] hover:text-white"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -293,17 +303,17 @@ export const ProgressView: React.FC = () => {
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[#71717A]">Date</span>
+                    <span className="text-[11px] text-[#878787]">Date</span>
                     <input
                       type="date"
                       value={dateKey}
                       onChange={(e) => setDateKey(e.target.value)}
-                      className="w-full h-10 px-2.5 rounded-lg bg-black border border-[#27272A] text-xs font-mono-num text-white"
+                      className="w-full h-10 px-2.5 rounded-lg bg-black/40 border border-white/10 text-xs font-mono-num text-white"
                       required
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[#71717A]">Poids (kg)</span>
+                    <span className="text-[11px] text-[#878787]">Poids (kg)</span>
                     <input
                       type="number"
                       step="0.1"
@@ -311,12 +321,12 @@ export const ProgressView: React.FC = () => {
                       max="350"
                       value={weightKg}
                       onChange={(e) => setWeightKg(e.target.value)}
-                      className="w-full h-10 px-2.5 rounded-lg bg-black border border-[#27272A] text-center font-mono-num text-sm font-bold text-white"
+                      className="w-full h-10 px-2.5 rounded-lg bg-black/40 border border-white/10 text-center font-mono-num text-sm font-bold text-white"
                       required
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[#71717A]">Taille (cm)</span>
+                    <span className="text-[11px] text-[#878787]">Taille (cm)</span>
                     <input
                       type="number"
                       step="0.5"
@@ -324,11 +334,11 @@ export const ProgressView: React.FC = () => {
                       value={waistCm}
                       onChange={(e) => setWaistCm(e.target.value)}
                       placeholder="0"
-                      className="w-full h-10 px-2.5 rounded-lg bg-black border border-[#27272A] text-center font-mono-num text-sm text-white"
+                      className="w-full h-10 px-2.5 rounded-lg bg-black/40 border border-white/10 text-center font-mono-num text-sm text-white"
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[#71717A]">Poitrine (cm)</span>
+                    <span className="text-[11px] text-[#878787]">Poitrine (cm)</span>
                     <input
                       type="number"
                       step="0.5"
@@ -336,11 +346,11 @@ export const ProgressView: React.FC = () => {
                       value={chestCm}
                       onChange={(e) => setChestCm(e.target.value)}
                       placeholder="0"
-                      className="w-full h-10 px-2.5 rounded-lg bg-black border border-[#27272A] text-center font-mono-num text-sm text-white"
+                      className="w-full h-10 px-2.5 rounded-lg bg-black/40 border border-white/10 text-center font-mono-num text-sm text-white"
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[#71717A]">Bras (cm)</span>
+                    <span className="text-[11px] text-[#878787]">Bras (cm)</span>
                     <input
                       type="number"
                       step="0.5"
@@ -348,11 +358,11 @@ export const ProgressView: React.FC = () => {
                       value={armCm}
                       onChange={(e) => setArmCm(e.target.value)}
                       placeholder="0"
-                      className="w-full h-10 px-2.5 rounded-lg bg-black border border-[#27272A] text-center font-mono-num text-sm text-white"
+                      className="w-full h-10 px-2.5 rounded-lg bg-black/40 border border-white/10 text-center font-mono-num text-sm text-white"
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[#71717A]">Cuisse (cm)</span>
+                    <span className="text-[11px] text-[#878787]">Cuisse (cm)</span>
                     <input
                       type="number"
                       step="0.5"
@@ -360,14 +370,14 @@ export const ProgressView: React.FC = () => {
                       value={thighCm}
                       onChange={(e) => setThighCm(e.target.value)}
                       placeholder="0"
-                      className="w-full h-10 px-2.5 rounded-lg bg-black border border-[#27272A] text-center font-mono-num text-sm text-white"
+                      className="w-full h-10 px-2.5 rounded-lg bg-black/40 border border-white/10 text-center font-mono-num text-sm text-white"
                     />
                   </label>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[#71717A]">Masse grasse (%)</span>
+                    <span className="text-[11px] text-[#878787]">Masse grasse (%)</span>
                     <input
                       type="number"
                       step="0.1"
@@ -376,18 +386,18 @@ export const ProgressView: React.FC = () => {
                       value={bodyFatPct}
                       onChange={(e) => setBodyFatPct(e.target.value)}
                       placeholder="0"
-                      className="w-full h-10 px-2.5 rounded-lg bg-black border border-[#27272A] text-center font-mono-num text-sm text-white"
+                      className="w-full h-10 px-2.5 rounded-lg bg-black/40 border border-white/10 text-center font-mono-num text-sm text-white"
                     />
                   </label>
                   <label className="sm:col-span-2 space-y-1">
-                    <span className="text-[11px] text-[#71717A]">Note</span>
+                    <span className="text-[11px] text-[#878787]">Note</span>
                     <input
                       type="text"
                       value={note}
                       onChange={(e) => setNote(e.target.value)}
                       placeholder="À jeun le matin..."
                       maxLength={200}
-                      className="w-full h-10 px-3 rounded-lg bg-black border border-[#27272A] text-xs text-white placeholder-[#71717A]"
+                      className="w-full h-10 px-3 rounded-lg bg-black/40 border border-white/10 text-xs text-white placeholder-[#878787]"
                     />
                   </label>
                 </div>
@@ -403,7 +413,7 @@ export const ProgressView: React.FC = () => {
 
             {/* Monochrome SVG Line Chart */}
             {chartPoints.length < 2 ? (
-              <div className="py-10 text-center text-xs text-[#71717A]">
+              <div className="py-10 text-center text-xs text-[#878787]">
                 Ajoutez au moins 2 pesées pour tracer l’évolution du poids.
               </div>
             ) : (
@@ -477,14 +487,14 @@ export const ProgressView: React.FC = () => {
           </section>
 
           {/* Measurement History */}
-          <section className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-5 space-y-3">
+          <section className="rounded-2xl glass p-5 space-y-3">
             <h2 className="font-display text-base font-semibold text-white">
               Historique des mesures
             </h2>
             {bodyMetrics.length === 0 ? (
-              <p className="py-4 text-xs text-[#71717A]">Aucune mesure enregistrée.</p>
+              <p className="py-4 text-xs text-[#878787]">Aucune mesure enregistrée.</p>
             ) : (
-              <div className="divide-y divide-[#1F1F1F]">
+              <div className="divide-y divide-white/[0.06]">
                 {bodyMetrics.map((m) => (
                   <div key={m.id} className="py-3 flex items-center justify-between gap-3">
                     <div className="min-w-0">
@@ -496,7 +506,7 @@ export const ProgressView: React.FC = () => {
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-[#71717A] truncate mt-0.5">
+                      <p className="text-xs text-[#878787] truncate mt-0.5">
                         {formatFrenchDate(m.dateKey)}
                         {m.waistCm > 0 ? ` · Taille ${m.waistCm}cm` : ''}
                         {m.chestCm > 0 ? ` · Poitrine ${m.chestCm}cm` : ''}
@@ -520,16 +530,18 @@ export const ProgressView: React.FC = () => {
         </div>
       )}
 
+      {subTab === 'performance' && <PerformanceStats />}
+
       {subTab === 'photos' && (
         <div className="space-y-5">
           {/* Add Private Photo & Physique Assistant Info */}
-          <section className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-5 space-y-4">
+          <section className="rounded-2xl glass p-5 space-y-4">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-base font-semibold text-white">
                   Galerie &amp; Assistant Physique
                 </h2>
-                <p className="text-xs text-[#71717A]">
+                <p className="text-xs text-[#878787]">
                   Cliquez sur une photo pour obtenir la note, les points forts et les points faibles
                 </p>
               </div>
@@ -553,24 +565,24 @@ export const ProgressView: React.FC = () => {
 
             <div className="grid grid-cols-2 gap-3">
               <label className="space-y-1">
-                <span className="text-[11px] text-[#71717A]">Libellé</span>
+                <span className="text-[11px] text-[#878787]">Libellé</span>
                 <input
                   type="text"
                   value={photoLabel}
                   onChange={(e) => setPhotoLabel(e.target.value)}
                   maxLength={60}
                   placeholder="Face, Dos, Semaine 4..."
-                  className="w-full h-10 px-3 rounded-xl bg-[#111111] border border-[#27272A] text-xs text-white"
+                  className="w-full h-10 px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs text-white"
                 />
               </label>
               <label className="space-y-1">
-                <span className="text-[11px] text-[#71717A]">Poids associé (kg)</span>
+                <span className="text-[11px] text-[#878787]">Poids associé (kg)</span>
                 <input
                   type="number"
                   step="0.1"
                   value={photoWeight}
                   onChange={(e) => setPhotoWeight(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl bg-[#111111] border border-[#27272A] font-mono-num text-xs text-white"
+                  className="w-full h-10 px-3 rounded-xl bg-white/[0.06] border border-white/10 font-mono-num text-xs text-white"
                 />
               </label>
             </div>
@@ -578,7 +590,7 @@ export const ProgressView: React.FC = () => {
 
           {/* Before / After Side-by-Side Comparison */}
           {progressPhotos.length >= 2 && resolvedBefore && resolvedAfter && (
-            <section className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-5 space-y-4">
+            <section className="rounded-2xl glass p-5 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="font-display text-base font-semibold text-white">
                   Comparaison Avant / Après
@@ -593,7 +605,7 @@ export const ProgressView: React.FC = () => {
                   <select
                     value={resolvedBefore.id}
                     onChange={(e) => setBeforeId(e.target.value)}
-                    className="w-full h-9 px-2.5 rounded-lg bg-[#111111] border border-[#27272A] text-xs text-white"
+                    className="w-full h-9 px-2.5 rounded-lg bg-white/[0.06] border border-white/10 text-xs text-white"
                   >
                     {progressPhotos.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -607,7 +619,7 @@ export const ProgressView: React.FC = () => {
                       setAnalysisError(null);
                       setSelectedPhotoId(resolvedBefore.id);
                     }}
-                    className="w-full aspect-[3/4] rounded-xl overflow-hidden bg-black border border-[#1F1F1F] hover:border-white transition-colors relative block text-left"
+                    className="w-full aspect-[3/4] rounded-xl overflow-hidden bg-black/40 border border-white/[0.07] hover:border-white transition-colors relative block text-left"
                   >
                     <img
                       src={resolvedBefore.imageData}
@@ -630,7 +642,7 @@ export const ProgressView: React.FC = () => {
                   <select
                     value={resolvedAfter.id}
                     onChange={(e) => setAfterId(e.target.value)}
-                    className="w-full h-9 px-2.5 rounded-lg bg-[#111111] border border-[#27272A] text-xs text-white"
+                    className="w-full h-9 px-2.5 rounded-lg bg-white/[0.06] border border-white/10 text-xs text-white"
                   >
                     {progressPhotos.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -644,7 +656,7 @@ export const ProgressView: React.FC = () => {
                       setAnalysisError(null);
                       setSelectedPhotoId(resolvedAfter.id);
                     }}
-                    className="w-full aspect-[3/4] rounded-xl overflow-hidden bg-black border border-[#1F1F1F] hover:border-white transition-colors relative block text-left"
+                    className="w-full aspect-[3/4] rounded-xl overflow-hidden bg-black/40 border border-white/[0.07] hover:border-white transition-colors relative block text-left"
                   >
                     <img
                       src={resolvedAfter.imageData}
@@ -668,10 +680,10 @@ export const ProgressView: React.FC = () => {
 
           {/* Clickable Photo Grid */}
           {progressPhotos.length === 0 ? (
-            <div className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-10 text-center space-y-2">
+            <div className="rounded-2xl glass p-10 text-center space-y-2">
               <ImageIcon className="w-6 h-6 text-[#52525B] mx-auto" />
               <p className="text-sm text-white font-medium">Aucune photo enregistrée</p>
-              <p className="text-xs text-[#71717A]">
+              <p className="text-xs text-[#878787]">
                 Ajoutez une photo pour lancer l’évaluation physique ou comparer avant / après.
               </p>
             </div>
@@ -680,7 +692,7 @@ export const ProgressView: React.FC = () => {
               {progressPhotos.map((photo) => (
                 <div
                   key={photo.id}
-                  className="rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] hover:border-[#3F3F46] transition-colors overflow-hidden flex flex-col"
+                  className="rounded-2xl glass hover:border-white/20 transition-colors overflow-hidden flex flex-col"
                 >
                   <button
                     type="button"
@@ -696,7 +708,7 @@ export const ProgressView: React.FC = () => {
                       className="w-full h-full object-cover"
                     />
                     <div className="absolute inset-x-0 top-0 p-2 flex justify-end">
-                      <span className="px-2 py-0.5 rounded-md bg-black/85 border border-[#27272A] text-[10px] font-mono-num text-white">
+                      <span className="px-2 py-0.5 rounded-md bg-black/85 border border-white/10 text-[10px] font-mono-num text-white">
                         {photo.analysis ? `${photo.analysis.overallScore}/100` : 'Évaluer'}
                       </span>
                     </div>
@@ -712,7 +724,7 @@ export const ProgressView: React.FC = () => {
                       className="min-w-0 text-left flex-1"
                     >
                       <p className="text-xs font-medium text-white truncate">{photo.label}</p>
-                      <p className="text-[11px] font-mono-num text-[#71717A] truncate">
+                      <p className="text-[11px] font-mono-num text-[#878787] truncate">
                         {photo.dateKey} · {photo.weightKg} kg
                       </p>
                     </button>
@@ -743,15 +755,15 @@ export const ProgressView: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl max-h-[92dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[#0A0A0A] border border-[#1F1F1F] p-5 sm:p-6 space-y-5 pb-safe"
+            className="w-full max-w-3xl max-h-[92dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl glass p-5 sm:p-6 space-y-5 pb-safe"
           >
             {/* Modal Header */}
-            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#1F1F1F]">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/[0.07]">
               <div className="min-w-0">
                 <h3 className="font-display text-lg font-bold text-white truncate">
                   {selectedPhoto.label}
                 </h3>
-                <p className="text-xs font-mono-num text-[#71717A]">
+                <p className="text-xs font-mono-num text-[#878787]">
                   {formatFrenchDate(selectedPhoto.dateKey)} · {selectedPhoto.weightKg} kg
                 </p>
               </div>
@@ -759,7 +771,7 @@ export const ProgressView: React.FC = () => {
                 type="button"
                 onClick={() => setSelectedPhotoId(null)}
                 aria-label="Fermer"
-                className="min-h-[40px] min-w-[40px] rounded-xl bg-[#111111] border border-[#27272A] flex items-center justify-center text-[#A1A1AA] hover:text-white"
+                className="min-h-[40px] min-w-[40px] rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center text-[#A1A1AA] hover:text-white"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -768,7 +780,7 @@ export const ProgressView: React.FC = () => {
             <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
               {/* Photo Preview */}
               <div className="md:col-span-5 space-y-3">
-                <div className="aspect-[3/4] rounded-xl overflow-hidden bg-black border border-[#1F1F1F]">
+                <div className="aspect-[3/4] rounded-xl overflow-hidden bg-black/40 border border-white/[0.07]">
                   <img
                     src={selectedPhoto.imageData}
                     alt={selectedPhoto.label}
@@ -792,7 +804,7 @@ export const ProgressView: React.FC = () => {
                       type="button"
                       disabled={analyzingPhotoId === selectedPhoto.id}
                       onClick={() => handleAnalyzePhysique(selectedPhoto)}
-                      className="min-h-[34px] px-3 rounded-lg border border-[#27272A] bg-[#111111] text-[11px] font-medium text-[#A1A1AA] hover:text-white flex items-center gap-1.5 disabled:opacity-50"
+                      className="min-h-[34px] px-3 rounded-lg border border-white/10 bg-white/[0.06] text-[11px] font-medium text-[#A1A1AA] hover:text-white flex items-center gap-1.5 disabled:opacity-50"
                     >
                       {analyzingPhotoId === selectedPhoto.id ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -805,13 +817,13 @@ export const ProgressView: React.FC = () => {
                 </div>
 
                 {analysisError && (
-                  <div className="rounded-xl bg-[#111111] border border-[#3F3F46] px-3.5 py-2.5 text-xs text-white">
+                  <div className="rounded-xl bg-white/[0.06] border border-white/20 px-3.5 py-2.5 text-xs text-white">
                     {analysisError}
                   </div>
                 )}
 
                 {!selectedPhoto.analysis ? (
-                  <div className="rounded-xl bg-[#111111] border border-[#1F1F1F] p-5 space-y-4">
+                  <div className="rounded-xl bg-white/[0.06] border border-white/[0.07] p-5 space-y-4">
                     <div className="space-y-1.5">
                       <p className="text-sm font-semibold text-white">
                         Évaluation physique détaillée
@@ -843,22 +855,22 @@ export const ProgressView: React.FC = () => {
                   <div className="space-y-4">
                     {/* Scores Strip */}
                     <div className="grid grid-cols-3 gap-2.5">
-                      <div className="rounded-xl bg-[#111111] border border-[#1F1F1F] p-3">
-                        <span className="text-[11px] text-[#71717A] block">Note globale</span>
+                      <div className="rounded-xl bg-white/[0.06] border border-white/[0.07] p-3">
+                        <span className="text-[11px] text-[#878787] block">Note globale</span>
                         <span className="font-display text-2xl sm:text-3xl font-bold text-white tabular-nums">
                           {selectedPhoto.analysis.overallScore}
-                          <span className="text-xs text-[#71717A]">/100</span>
+                          <span className="text-xs text-[#878787]">/100</span>
                         </span>
                       </div>
-                      <div className="rounded-xl bg-[#111111] border border-[#1F1F1F] p-3">
-                        <span className="text-[11px] text-[#71717A] block">Symétrie</span>
+                      <div className="rounded-xl bg-white/[0.06] border border-white/[0.07] p-3">
+                        <span className="text-[11px] text-[#878787] block">Symétrie</span>
                         <span className="font-display text-2xl sm:text-3xl font-bold text-white tabular-nums">
                           {selectedPhoto.analysis.symmetryScore}
-                          <span className="text-xs text-[#71717A]">/100</span>
+                          <span className="text-xs text-[#878787]">/100</span>
                         </span>
                       </div>
-                      <div className="rounded-xl bg-[#111111] border border-[#1F1F1F] p-3">
-                        <span className="text-[11px] text-[#71717A] block">Masse grasse</span>
+                      <div className="rounded-xl bg-white/[0.06] border border-white/[0.07] p-3">
+                        <span className="text-[11px] text-[#878787] block">Masse grasse</span>
                         <span className="font-mono-num text-sm sm:text-base font-bold text-white block mt-1">
                           {selectedPhoto.analysis.bodyFatEstimate}
                         </span>
@@ -866,7 +878,7 @@ export const ProgressView: React.FC = () => {
                     </div>
 
                     {/* Global Bar */}
-                    <div className="h-1.5 w-full rounded-full bg-[#1F1F1F] overflow-hidden">
+                    <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
                       <div
                         className="h-full bg-white transition-all duration-300"
                         style={{ width: `${selectedPhoto.analysis.overallScore}%` }}
@@ -879,7 +891,7 @@ export const ProgressView: React.FC = () => {
                     </p>
 
                     {/* Points forts */}
-                    <div className="rounded-xl bg-[#111111] border border-[#1F1F1F] p-4 space-y-2.5">
+                    <div className="rounded-xl bg-white/[0.06] border border-white/[0.07] p-4 space-y-2.5">
                       <span className="text-xs font-semibold text-white block">Points forts</span>
                       <ul className="space-y-2">
                         {selectedPhoto.analysis.strengths.map((item, idx) => (
@@ -894,14 +906,14 @@ export const ProgressView: React.FC = () => {
                     </div>
 
                     {/* Points faibles */}
-                    <div className="rounded-xl bg-black border border-[#1F1F1F] p-4 space-y-2.5">
+                    <div className="rounded-xl bg-black/40 border border-white/[0.07] p-4 space-y-2.5">
                       <span className="text-xs font-semibold text-[#A1A1AA] block">
                         Points faibles · À prioriser
                       </span>
                       <ul className="space-y-2">
                         {selectedPhoto.analysis.weaknesses.map((item, idx) => (
                           <li key={idx} className="flex items-start gap-2.5 text-xs text-[#A1A1AA]">
-                            <span className="w-4 h-4 rounded bg-[#18181B] border border-[#27272A] text-[#A1A1AA] flex items-center justify-center shrink-0 mt-0.5">
+                            <span className="w-4 h-4 rounded bg-[#18181B] border border-white/10 text-[#A1A1AA] flex items-center justify-center shrink-0 mt-0.5">
                               <Minus className="w-3 h-3" />
                             </span>
                             <span className="leading-relaxed">{item}</span>
@@ -912,7 +924,7 @@ export const ProgressView: React.FC = () => {
 
                     {/* Recommendations */}
                     {selectedPhoto.analysis.recommendations.length > 0 && (
-                      <div className="rounded-xl bg-[#050505] border border-[#1F1F1F] p-4 space-y-2">
+                      <div className="rounded-xl bg-black/40 border border-white/[0.07] p-4 space-y-2">
                         <span className="text-xs font-semibold text-white block">
                           Axes d’entraînement
                         </span>

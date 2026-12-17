@@ -26,9 +26,10 @@ import { computeSleepDurationMinutes, createId, toDateKey } from '../lib/date';
 import {
   computePersonalizedTargets,
   generateAdaptedPrograms,
-  generateGeminiPrograms,
   type OnboardingInput,
 } from '../lib/programGenerator';
+import { fetchCoachProgram, saveCoachMeta, type CoachPlanMeta } from '../lib/coach';
+import { loadLocalSports, sanitizeSports, saveLocalSports } from '../lib/sports';
 import type {
   AppTab,
   BodyMetric,
@@ -42,6 +43,7 @@ import type {
   ProgramExercise,
   ProgressPhoto,
   ReminderSettings,
+  SportEntry,
   Task,
   TaskPriority,
   UserProfile,
@@ -57,12 +59,12 @@ interface LifeTraderContextValue {
   authError: string | null;
   activeTab: AppTab;
   setActiveTab: (tab: AppTab) => void;
-  dailySubTab: 'habits_sleep' | 'nutrition';
-  setDailySubTab: (sub: 'habits_sleep' | 'nutrition') => void;
   selectedDate: string;
   setSelectedDate: (dateKey: string) => void;
   pendingProgramToStart: WorkoutProgram | null;
   setPendingProgramToStart: (prog: WorkoutProgram | null) => void;
+  pendingAdaptProgram: WorkoutProgram | null;
+  setPendingAdaptProgram: (prog: WorkoutProgram | null) => void;
   showOnboardingOverride: boolean;
   setShowOnboardingOverride: (val: boolean) => void;
   profile: UserProfile | null;
@@ -78,9 +80,10 @@ interface LifeTraderContextValue {
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
   completeOnboarding: (input: OnboardingInput) => Promise<void>;
-  optimizeProgramsWithGemini: (focusNote?: string) => Promise<{ rationale: string; usedAi: boolean }>;
+  regenerateProgramWithCoach: (focusNote?: string) => Promise<CoachPlanMeta | null>;
   updateProfileTargets: (updates: Partial<UserProfile>) => Promise<void>;
   updateReminders: (reminders: ReminderSettings) => Promise<void>;
+  saveSports: (sports: SportEntry[]) => Promise<void>;
   deleteAccount: () => Promise<void>;
   addWater: (dateKey: string, deltaMl: number) => Promise<void>;
   saveSleep: (
@@ -158,13 +161,6 @@ interface LifeTraderContextValue {
 
 const LifeTraderContext = createContext<LifeTraderContextValue | null>(null);
 
-const DEFAULT_HABITS = [
-  { id: 'hab_workout', title: 'Séance ou 10 000 pas', category: 'Sport' },
-  { id: 'hab_protein', title: 'Objectif protéines atteint', category: 'Nutrition' },
-  { id: 'hab_read', title: 'Lecture 20 minutes', category: 'Focus' },
-  { id: 'hab_nosugar', title: 'Zéro sucre ajouté', category: 'Santé' },
-];
-
 const DEFAULT_REMINDERS: ReminderSettings = {
   hydrationEnabled: true,
   hydrationIntervalHours: 2,
@@ -188,9 +184,9 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [dataReady, setDataReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
-  const [dailySubTab, setDailySubTab] = useState<'habits_sleep' | 'nutrition'>('habits_sleep');
   const [selectedDate, setSelectedDate] = useState<string>(() => toDateKey());
   const [pendingProgramToStart, setPendingProgramToStart] = useState<WorkoutProgram | null>(null);
+  const [pendingAdaptProgram, setPendingAdaptProgram] = useState<WorkoutProgram | null>(null);
   const [showOnboardingOverride, setShowOnboardingOverride] = useState(false);
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -237,19 +233,6 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         };
         await setDoc(userRef, defaultProfile);
 
-        const batch = writeBatch(db);
-        for (const hab of DEFAULT_HABITS) {
-          const habRef = doc(db, 'users', firebaseUser.uid, 'habits', hab.id);
-          batch.set(habRef, {
-            userId: firebaseUser.uid,
-            title: hab.title,
-            category: hab.category,
-            archived: false,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-        await batch.commit();
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `users/${firebaseUser.uid}`);
@@ -318,6 +301,7 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             waterTargetMl: Number(data.waterTargetMl || 2500),
             sleepTargetHours: Number(data.sleepTargetHours || 8),
             reminders: data.reminders || DEFAULT_REMINDERS,
+            sports: Array.isArray(data.sports) ? data.sports : loadLocalSports(uid) || [],
             createdAt: data.createdAt,
             updatedAt: data.updatedAt,
           });
@@ -485,16 +469,16 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     let adaptedPrograms = generateAdaptedPrograms(normalizedInput);
     try {
-      const geminiResult = await generateGeminiPrograms(normalizedInput, {
-        recentWorkouts: workouts,
-      });
-      if (geminiResult.programs.length > 0) {
-        adaptedPrograms = geminiResult.programs;
+      const coachResult = await fetchCoachProgram(normalizedInput, { recentWorkouts: workouts });
+      if (coachResult.programs.length > 0) {
+        adaptedPrograms = coachResult.programs;
+        saveCoachMeta(user.uid, coachResult.meta);
       }
     } catch {
-      // Fallback to deterministic generator if Gemini is unavailable or offline
+      // Coach IA indisponible (clé absente, hors ligne) : générateur local de secours
     }
 
+    if (input.sports) await saveSports(input.sports);
     const cleanFirst = input.firstName.trim().slice(0, 60) || 'Athlète';
     const path = `users/${user.uid}`;
 
@@ -557,22 +541,6 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         updatedAt: serverTimestamp(),
       });
 
-      // Seed initial automatic goal if none exist
-      if (goals.length === 0) {
-        const goalId = createId('goal');
-        batch.set(doc(db, 'users', user.uid, 'goals', goalId), {
-          userId: user.uid,
-          title: 'Séances complétées ce mois',
-          currentValue: 0,
-          targetValue: input.sessionsPerWeek * 4,
-          unit: 'séances',
-          autoMetric: 'workouts_count',
-          completed: false,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
       await batch.commit();
       setShowOnboardingOverride(false);
     } catch (error) {
@@ -580,12 +548,8 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
-  const optimizeProgramsWithGemini = async (
-    focusNote?: string
-  ): Promise<{ rationale: string; usedAi: boolean }> => {
-    if (!user || !profile) {
-      return { rationale: 'Profil utilisateur requis.', usedAi: false };
-    }
+  const regenerateProgramWithCoach = async (focusNote?: string): Promise<CoachPlanMeta | null> => {
+    if (!user || !profile) return null;
     const input: OnboardingInput = {
       firstName: profile.firstName,
       age: profile.age,
@@ -597,12 +561,11 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       sessionDurationMin: profile.sessionDurationMin,
       equipment: profile.equipment,
       limitations: profile.limitations,
+      sports: profile.sports,
     };
 
-    const result = await generateGeminiPrograms(input, {
-      focusNote,
-      recentWorkouts: workouts,
-    });
+    // Les erreurs du coach remontent à l'interface (message affiché à l'utilisateur)
+    const result = await fetchCoachProgram(input, { focusNote, recentWorkouts: workouts });
 
     const path = `users/${user.uid}/programs`;
     try {
@@ -623,9 +586,11 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         });
       }
       await batch.commit();
-      return { rationale: result.rationale, usedAi: true };
+      saveCoachMeta(user.uid, result.meta);
+      return result.meta;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
+      return null;
     }
   };
 
@@ -663,6 +628,22 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const updateReminders = async (reminders: ReminderSettings) => {
     await updateProfileTargets({ reminders });
+  };
+
+  /**
+   * Enregistre la liste des sports. Copie locale systématique ; si les règles Firestore
+   * déployées n'acceptent pas encore le champ `sports`, l'app continue avec la copie locale.
+   */
+  const saveSports = async (sports: SportEntry[]) => {
+    if (!user) return;
+    const clean = sanitizeSports(sports);
+    saveLocalSports(user.uid, clean);
+    setProfile((prev) => (prev ? { ...prev, sports: clean } : prev));
+    try {
+      await updateDoc(doc(db, 'users', user.uid), { sports: clean, updatedAt: serverTimestamp() });
+    } catch (error) {
+      console.warn('Sports enregistrés localement (règles Firestore à déployer) :', error);
+    }
   };
 
   const deleteAccount = async () => {
@@ -1207,12 +1188,12 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         authError,
         activeTab,
         setActiveTab,
-        dailySubTab,
-        setDailySubTab,
         selectedDate,
         setSelectedDate,
         pendingProgramToStart,
         setPendingProgramToStart,
+        pendingAdaptProgram,
+        setPendingAdaptProgram,
         showOnboardingOverride,
         setShowOnboardingOverride,
         profile,
@@ -1228,9 +1209,10 @@ export const LifeTraderProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         signInWithGoogle,
         signOut,
         completeOnboarding,
-        optimizeProgramsWithGemini,
+        regenerateProgramWithCoach,
         updateProfileTargets,
         updateReminders,
+        saveSports,
         deleteAccount,
         addWater,
         saveSleep,
