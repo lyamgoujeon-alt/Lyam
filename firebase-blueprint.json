@@ -1,0 +1,318 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile, onboarding configuration, daily targets, and reminder preferences for LifeTracker.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "onboardingCompleted": { "type": "boolean" },
+        "firstName": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "age": { "type": "number" },
+        "weightKg": { "type": "number" },
+        "heightCm": { "type": "number" },
+        "level": { "type": "string", "enum": ["beginner", "intermediate", "advanced"] },
+        "primaryGoal": {
+          "type": "string",
+          "enum": ["muscle_gain", "fat_loss", "strength", "endurance", "fitness", "maintenance"]
+        },
+        "sessionsPerWeek": { "type": "number" },
+        "sessionDurationMin": { "type": "number" },
+        "equipment": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "limitations": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "calorieTarget": { "type": "number" },
+        "proteinTarget": { "type": "number" },
+        "carbsTarget": { "type": "number" },
+        "fatTarget": { "type": "number" },
+        "waterTargetMl": { "type": "number" },
+        "sleepTargetHours": { "type": "number" },
+        "reminders": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "onboardingCompleted",
+        "firstName",
+        "age",
+        "weightKg",
+        "heightCm",
+        "level",
+        "primaryGoal",
+        "sessionsPerWeek",
+        "sessionDurationMin",
+        "equipment",
+        "limitations",
+        "calorieTarget",
+        "proteinTarget",
+        "carbsTarget",
+        "fatTarget",
+        "waterTargetMl",
+        "sleepTargetHours",
+        "reminders",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkoutProgram": {
+      "title": "WorkoutProgram",
+      "description": "Saved strength training split or weekly routine template.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "subtitle": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "dayLabel": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "exercises": { "type": "array" },
+        "order": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "subtitle", "dayLabel", "exercises", "order", "createdAt", "updatedAt"]
+    },
+    "WorkoutSession": {
+      "title": "WorkoutSession",
+      "description": "Completed strength training workout log with sets, weights, reps, and total volume.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "programId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "programName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "dateKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "durationSeconds": { "type": "number" },
+        "totalVolumeKg": { "type": "number" },
+        "totalSets": { "type": "number" },
+        "exercises": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "programId",
+        "programName",
+        "dateKey",
+        "durationSeconds",
+        "totalVolumeKg",
+        "totalSets",
+        "exercises",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Habit": {
+      "title": "Habit",
+      "description": "Customizable daily habit item.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "category", "archived", "createdAt", "updatedAt"]
+    },
+    "DailyLog": {
+      "title": "DailyLog",
+      "description": "Daily tracker record keyed by YYYY-MM-DD for hydration, sleep, habits, and focus sessions.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dateKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "waterMl": { "type": "number" },
+        "sleepBedtime": { "type": "string", "minLength": 0, "maxLength": 10 },
+        "sleepWakeTime": { "type": "string", "minLength": 0, "maxLength": 10 },
+        "sleepDurationMin": { "type": "number" },
+        "sleepQuality": { "type": "number" },
+        "sleepNote": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "completedHabitIds": { "type": "array" },
+        "pomodoroCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "dateKey",
+        "waterMl",
+        "sleepBedtime",
+        "sleepWakeTime",
+        "sleepDurationMin",
+        "sleepQuality",
+        "sleepNote",
+        "completedHabitIds",
+        "pomodoroCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MealEntry": {
+      "title": "MealEntry",
+      "description": "Food log entry categorized by meal slot with calories and macronutrients.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dateKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "mealType": { "type": "string", "enum": ["breakfast", "lunch", "dinner", "snack"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "portion": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "calories": { "type": "number" },
+        "protein": { "type": "number" },
+        "carbs": { "type": "number" },
+        "fat": { "type": "number" },
+        "analyzedByAi": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "dateKey",
+        "mealType",
+        "name",
+        "portion",
+        "calories",
+        "protein",
+        "carbs",
+        "fat",
+        "analyzedByAi",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BodyMetric": {
+      "title": "BodyMetric",
+      "description": "Body weight and measurements log entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dateKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "weightKg": { "type": "number" },
+        "waistCm": { "type": "number" },
+        "chestCm": { "type": "number" },
+        "armCm": { "type": "number" },
+        "thighCm": { "type": "number" },
+        "bodyFatPct": { "type": "number" },
+        "note": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "dateKey",
+        "weightKg",
+        "waistCm",
+        "chestCm",
+        "armCm",
+        "thighCm",
+        "bodyFatPct",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProgressPhoto": {
+      "title": "ProgressPhoto",
+      "description": "Private compressed progress photo entry for before/after comparison and physique evaluation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dateKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "weightKg": { "type": "number" },
+        "imageData": { "type": "string", "minLength": 10, "maxLength": 350000 },
+        "analysis": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "dateKey", "label", "weightKg", "imageData", "createdAt", "updatedAt"]
+    },
+    "Goal": {
+      "title": "Goal",
+      "description": "Quantified personal or athletic goal with automatic or manual numeric progress.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "currentValue": { "type": "number" },
+        "targetValue": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "autoMetric": { "type": "string", "enum": ["manual", "weight_kg", "workouts_count", "habits_streak"] },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "title",
+        "currentValue",
+        "targetValue",
+        "unit",
+        "autoMetric",
+        "completed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Priority task item for daily execution.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "priority": { "type": "string", "enum": ["high", "medium", "low"] },
+        "completed": { "type": "boolean" },
+        "dateKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "priority", "completed", "dateKey", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile, onboarding responses, daily targets, and reminder preferences."
+    },
+    "/users/{userId}/programs/{programId}": {
+      "schema": { "$ref": "#/entities/WorkoutProgram" },
+      "description": "User workout programs and weekly split templates."
+    },
+    "/users/{userId}/workouts/{workoutId}": {
+      "schema": { "$ref": "#/entities/WorkoutSession" },
+      "description": "Completed workout sessions with per-set volume and reps."
+    },
+    "/users/{userId}/habits/{habitId}": {
+      "schema": { "$ref": "#/entities/Habit" },
+      "description": "Customizable daily habits."
+    },
+    "/users/{userId}/dailyLogs/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyLog" },
+      "description": "Daily hydration, sleep, completed habits, and focus sessions keyed by YYYY-MM-DD."
+    },
+    "/users/{userId}/meals/{mealId}": {
+      "schema": { "$ref": "#/entities/MealEntry" },
+      "description": "Meal journal entries with macro breakdown."
+    },
+    "/users/{userId}/bodyMetrics/{metricId}": {
+      "schema": { "$ref": "#/entities/BodyMetric" },
+      "description": "Body weight and circumference measurements history."
+    },
+    "/users/{userId}/progressPhotos/{photoId}": {
+      "schema": { "$ref": "#/entities/ProgressPhoto" },
+      "description": "Private compressed progress photos for before/after comparison."
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/Goal" },
+      "description": "Quantified goals with automatic or manual progress tracking."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/Task" },
+      "description": "Priority daily tasks."
+    }
+  }
+}
