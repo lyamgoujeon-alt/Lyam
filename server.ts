@@ -10,6 +10,7 @@ import {
   generateProgram,
   generateWithFallback,
   availableCoachModels,
+  coachTrace,
   getCoachAI,
   type CoachProfile,
   type PlannedSession,
@@ -306,6 +307,7 @@ async function startServer() {
     label: string;
     started: number;
     status: 'pending' | 'done' | 'error';
+    trace: string[];
     result?: unknown;
     error?: Record<string, unknown>;
   };
@@ -318,12 +320,13 @@ async function startServer() {
 
   const startCoachJob = (res: express.Response, label: string, work: () => Promise<unknown>) => {
     const id = crypto.randomUUID();
-    const job: CoachJob = { uid: String(res.locals.uid || ''), label, started: Date.now(), status: 'pending' };
+    const job: CoachJob = { uid: String(res.locals.uid || ''), label, started: Date.now(), status: 'pending', trace: [] };
     coachJobs.set(id, job);
     const refund = res.locals.refundQuota as (() => void) | undefined;
     res.status(202).json({ jobId: id });
 
-    work()
+    coachTrace
+      .run(job.trace, work)
       .then((result) => {
         console.log(`${label} OK en ${Math.round((Date.now() - job.started) / 1000)} s`);
         job.result = result;
@@ -350,14 +353,40 @@ async function startServer() {
   };
 
   // Diagnostic : modèles Gemini ouverts à la clé (réservé aux comptes connectés)
-  app.get('/api/coach/models', requireUser(null), async (_req, res) => {
+  app.get('/api/coach/models', requireUser(null), async (req, res) => {
     const ai = getCoachAI();
     if (!ai) {
       res.status(503).json({ error: 'Clé GEMINI_API_KEY absente.' });
       return;
     }
     const { models, listError } = await availableCoachModels(ai);
-    res.json({ models, listError });
+    if (req.query.ping !== '1') {
+      res.json({ models, listError });
+      return;
+    }
+    // ?ping=1 : petit appel à chaque modèle pour mesurer disponibilité et rapidité
+    const pings = await Promise.all(
+      models.map(async (model) => {
+        const t = Date.now();
+        try {
+          await ai.models.generateContent({
+            model,
+            contents: 'Réponds simplement OK.',
+            config: { httpOptions: { timeout: 30_000 } },
+          });
+          return { model, ok: true, ms: Date.now() - t };
+        } catch (error) {
+          return {
+            model,
+            ok: false,
+            ms: Date.now() - t,
+            status: error instanceof ApiError ? error.status : null,
+            error: (error instanceof Error ? error.message : String(error)).slice(0, 160),
+          };
+        }
+      })
+    );
+    res.json({ models, listError, pings });
   });
 
   app.get('/api/coach/job/:id', requireUser(null), (req, res) => {
@@ -371,12 +400,12 @@ async function startServer() {
       return;
     }
     if (job.status === 'pending') {
-      res.json({ status: 'pending', elapsed: Math.round((Date.now() - job.started) / 1000) });
+      res.json({ status: 'pending', elapsed: Math.round((Date.now() - job.started) / 1000), trace: job.trace });
       return;
     }
     coachJobs.delete(String(req.params.id));
-    if (job.status === 'done') res.json({ status: 'done', result: job.result });
-    else res.json({ status: 'error', ...job.error });
+    if (job.status === 'done') res.json({ status: 'done', result: job.result, trace: job.trace });
+    else res.json({ status: 'error', ...job.error, trace: job.trace });
   });
 
   const coachError = (res: express.Response, error: unknown, label: string) => {
