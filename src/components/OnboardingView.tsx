@@ -222,7 +222,7 @@ export const OnboardingView: React.FC = () => {
             <div className="flex items-center gap-2">
               <BrandLogo size={24} />
               <span className="font-display text-lg font-bold tracking-tight text-white">
-                LifeTracker
+                Sport Tracker
               </span>
             </div>
             <div className="flex items-center gap-3">
@@ -345,7 +345,7 @@ export const OnboardingView: React.FC = () => {
                   Objectif principal
                 </h1>
                 <p className="text-sm text-[#878787]">
-                  LifeTracker ajuste vos cibles nutritionnelles et votre plage de répétitions.
+                  Sport Tracker ajuste vos cibles nutritionnelles et votre plage de répétitions.
                 </p>
               </div>
 

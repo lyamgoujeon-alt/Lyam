@@ -45,7 +45,7 @@ class AppErrorBoundary extends Component<
               onClick={() => window.location.reload()}
               className="w-full min-h-[44px] rounded-xl bg-white text-black text-sm font-semibold"
             >
-              Recharger LifeTracker
+              Recharger Sport Tracker
             </button>
           </div>
         </div>
@@ -92,7 +92,7 @@ const LifeTrackerShell: React.FC = () => {
       <div className="min-h-[100dvh] bg-black text-white flex items-center justify-center p-6">
         <div className="space-y-3 text-center flex flex-col items-center">
           <BrandLogo size={44} />
-          <div className="font-display text-2xl font-bold tracking-tight">LifeTracker</div>
+          <div className="font-display text-2xl font-bold tracking-tight">Sport Tracker</div>
           <p className="text-xs text-[#878787]">Synchronisation...</p>
         </div>
       </div>
@@ -115,7 +115,7 @@ const LifeTrackerShell: React.FC = () => {
           <div className="px-2 flex items-center gap-2.5">
             <BrandLogo size={28} />
             <span className="font-display text-2xl font-bold tracking-tight text-white">
-              LifeTracker
+              Sport Tracker
             </span>
           </div>
 
@@ -165,7 +165,7 @@ const LifeTrackerShell: React.FC = () => {
           <div className="flex items-center gap-2 min-w-0">
             <BrandLogo size={24} />
             <span className="font-display text-lg font-bold tracking-tight text-white leading-none">
-              LifeTracker
+              Sport Tracker
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">

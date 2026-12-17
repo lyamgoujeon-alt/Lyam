@@ -154,7 +154,7 @@ export const AuthView: React.FC = () => {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <BrandLogo size={26} />
-            <span className="font-display text-xl font-bold tracking-tight text-white">LifeTracker</span>
+            <span className="font-display text-xl font-bold tracking-tight text-white">Sport Tracker</span>
           </div>
           <PWAInstallButton compact />
         </div>
@@ -302,7 +302,7 @@ export const AuthView: React.FC = () => {
         </main>
 
         <footer className="text-xs text-[#878787] flex items-center justify-between">
-          <span>LifeTracker</span>
+          <span>Sport Tracker</span>
           <span>Gratuit · PWA</span>
         </footer>
       </div>
