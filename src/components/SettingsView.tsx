@@ -110,7 +110,7 @@ export const SettingsView: React.FC = () => {
   const handleExportJson = () => {
     const payload = {
       exportedAt: new Date().toISOString(),
-      app: 'LifeTracker',
+      app: 'Sport Tracker',
       profile,
       programs,
       workouts,
@@ -126,7 +126,7 @@ export const SettingsView: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `lifetracker-export-${toDateKey()}.json`;
+    a.download = `sport-tracker-export-${toDateKey()}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -411,7 +411,7 @@ export const SettingsView: React.FC = () => {
               <h2 className="font-display text-lg font-semibold text-white">Application iPhone &amp; PWA</h2>
             </div>
             <p className="text-xs text-[#A1A1AA] leading-relaxed">
-              Installez LifeTracker sur l’écran d’accueil pour une expérience plein écran native et une mise en cache hors ligne.
+              Installez Sport Tracker sur l’écran d’accueil pour une expérience plein écran native et une mise en cache hors ligne.
             </p>
             <PWAInstallButton />
           </section>

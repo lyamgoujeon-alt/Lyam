@@ -386,7 +386,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`LifeTrader server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Sport Tracker server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

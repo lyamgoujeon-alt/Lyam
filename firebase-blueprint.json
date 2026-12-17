@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Private user profile, onboarding configuration, daily targets, and reminder preferences for LifeTracker.",
+      "description": "Private user profile, onboarding configuration, daily targets, and reminder preferences for Sport Tracker.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },

@@ -1,5 +1,5 @@
 {
-  "name": "LifeTrader",
+  "name": "Sport Tracker",
   "description": "Coach sportif IA multi-sport et suivi quotidien : séances adaptables, nutrition, hydratation, sommeil et progression.",
   "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

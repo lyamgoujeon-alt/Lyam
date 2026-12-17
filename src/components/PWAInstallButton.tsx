@@ -58,7 +58,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
             >
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-lg font-semibold text-white">
-                  Installer LifeTrader sur iPhone
+                  Installer Sport Tracker sur iPhone
                 </h3>
                 <button
                   type="button"
@@ -90,7 +90,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                   <div>
                     <p className="text-white font-medium">2. Sur l’écran d’accueil</p>
                     <p className="text-xs text-[#878787] mt-0.5">
-                      Faites défiler le menu et validez pour lancer LifeTrader en mode plein écran.
+                      Faites défiler le menu et validez pour lancer Sport Tracker en mode plein écran.
                     </p>
                   </div>
                 </div>

@@ -14,8 +14,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
         manifest: {
           id: '/',
-          name: 'LifeTracker',
-          short_name: 'LifeTracker',
+          name: 'Sport Tracker',
+          short_name: 'Sport Tracker',
           description: 'Coach sportif IA multi-sport, nutrition et progression.',
           theme_color: '#000000',
           background_color: '#000000',
