@@ -1,3 +1,4 @@
+import { humanizeFocus } from '../lib/coach';
 import React, { useMemo } from 'react';
 import { ArrowRight, Ban, Dumbbell, Flame, Scale, Utensils } from 'lucide-react';
 import { useLifeTrader } from '../context/LifeTraderContext';
@@ -161,7 +162,7 @@ export const DashboardView: React.FC = () => {
             </h2>
             <p className="text-xs text-[#a1a1a1] truncate">
               {nextProgram
-                ? `${nextProgram.subtitle} · ${nextProgram.exercises.length} exercices`
+                ? `${humanizeFocus(nextProgram.subtitle)} · ${nextProgram.exercises.length} exercices`
                 : 'Génère ton programme avec le coach IA dans Sport.'}
             </p>
           </div>

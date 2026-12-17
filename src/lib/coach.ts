@@ -114,6 +114,11 @@ async function postJSON<T>(url: string, body: unknown): Promise<T> {
   return data as unknown as T;
 }
 
+/** Remplace les identifiants techniques de muscles (ex : "lower_back") par leur nom français. */
+export function humanizeFocus(text: string): string {
+  return text.replace(/\b[a-z]+(?:_[a-z]+)*\b/g, (word) => MUSCLE_LABELS[word as MuscleId] ?? word);
+}
+
 export function summarizeWorkouts(workouts: WorkoutSession[], limit = 10) {
   return workouts.slice(0, limit).map((w) => ({
     programName: w.programName,
@@ -205,7 +210,7 @@ export async function fetchCoachProgram(
   const programs: GeneratedProgramTemplate[] = data.sessions.map((s, idx) => ({
     id: createId(`prog_${idx}`),
     name: s.name,
-    subtitle: `${s.focus} · ~${s.estimatedMinutes} min`.slice(0, 120),
+    subtitle: `${humanizeFocus(s.focus)} · ~${s.estimatedMinutes} min`.slice(0, 120),
     dayLabel: s.dayLabel,
     order: idx,
     exercises: s.exercises.map((ex) => coachExerciseToProgramExercise(ex, s.sport)),

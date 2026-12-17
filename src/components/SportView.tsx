@@ -31,6 +31,7 @@ import {
   fetchAdaptedSession,
   loadCoachError,
   loadCoachNote,
+  humanizeFocus,
   loadCoachMeta,
   loadProgramMode,
   saveProgramMode,
@@ -86,6 +87,7 @@ interface ExerciseMeta {
   targetReps?: string;
   alternatives?: string[];
   suggestion?: string;
+  muscles?: string[];
 }
 
 const MODE_LABEL: Record<ExerciseMode, string> = {
@@ -342,6 +344,7 @@ export const SportView: React.FC = () => {
         targetReps: ex.targetReps,
         alternatives: ex.alternatives,
         suggestion: plan.suggestion,
+        muscles: ex.muscles,
       };
       return {
         id: ex.id,
@@ -478,6 +481,7 @@ export const SportView: React.FC = () => {
         ...m,
         [id]: {
           ...m[id],
+          muscles: undefined, // nouvel exercice : muscles déduits de son nom
           alternatives: (m[id]?.alternatives || []).filter((a) => a !== newName).concat(activeExercises[exIdx].name),
           suggestion: prev
             ? `Dernière : ${formatSet(prev, m[id]?.mode || 'weight')}`
@@ -796,7 +800,7 @@ export const SportView: React.FC = () => {
 
           {activeExercises.map((exercise, exIdx) => {
             const meta = activeMeta[exercise.id] || {};
-            const schemaHidden = hiddenSchemas[exercise.id] ?? true;
+            const schemaHidden = hiddenSchemas[exercise.id] ?? false;
             const doneSets = exercise.sets.filter((s) => s.completed).length;
             const mode = exerciseMode(exercise);
             const timed = mode === 'time' || mode === 'distance';
@@ -842,7 +846,9 @@ export const SportView: React.FC = () => {
                   </button>
                 </div>
 
-                {!schemaHidden && !timed && <MuscleDiagram exerciseName={exercise.name} compact />}
+                {!schemaHidden && (!timed || (meta.muscles && meta.muscles.length > 0)) && (
+                  <MuscleDiagram exerciseName={exercise.name} muscles={meta.muscles} compact />
+                )}
 
                 {meta.alternatives && meta.alternatives.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1301,7 +1307,7 @@ export const SportView: React.FC = () => {
                       </div>
                       <h3 className="font-display text-lg font-bold text-white truncate">{program.name}</h3>
                       <p className="text-xs text-[#a1a1a1] truncate">
-                        {program.subtitle} · {program.exercises.length} exos · {totalSets} séries
+                        {humanizeFocus(program.subtitle)} · {program.exercises.length} exos · {totalSets} séries
                       </p>
                     </div>
                     {open ? (
@@ -1323,7 +1329,12 @@ export const SportView: React.FC = () => {
                                 onClick={() => setPreviewExerciseId(preview ? null : ex.id)}
                                 className="w-full flex items-center justify-between gap-3 text-left"
                               >
-                                <span className="text-sm text-white truncate">{ex.name}</span>
+                                <span className="flex items-center gap-2.5 min-w-0">
+                                  {(exerciseMode(ex) !== 'distance' || (ex.muscles && ex.muscles.length > 0)) && (
+                                    <MuscleDiagram exerciseName={ex.name} muscles={ex.muscles} mini />
+                                  )}
+                                  <span className="text-sm text-white truncate">{ex.name}</span>
+                                </span>
                                 <span className="text-xs text-[#a1a1a1] tabular-nums shrink-0">
                                   {ex.targetSets}×{ex.targetReps}
                                   {ex.rir
@@ -1335,8 +1346,8 @@ export const SportView: React.FC = () => {
                               </button>
                               {preview && (
                                 <div className="mt-2.5 space-y-2 text-xs">
-                                  {(exerciseMode(ex) === 'weight' || exerciseMode(ex) === 'bodyweight') && (
-                                    <MuscleDiagram exerciseName={ex.name} compact />
+                                  {(exerciseMode(ex) !== 'distance' || (ex.muscles && ex.muscles.length > 0)) && (
+                                    <MuscleDiagram exerciseName={ex.name} muscles={ex.muscles} compact />
                                   )}
                                   <div className="grid grid-cols-3 gap-2 text-[11px]">
                                     <div className="rounded-lg bg-white/[0.04] px-2 py-1.5">

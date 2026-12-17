@@ -178,11 +178,41 @@ export function getExerciseMuscleInfo(exerciseName: string): ExerciseMuscleInfo 
 
 interface MuscleDiagramProps {
   exerciseName: string;
+  /** Muscles fournis par le coach IA (plus fiables que la déduction par le nom). */
+  muscles?: string[];
   compact?: boolean;
+  /** Vignette : uniquement les deux silhouettes, sans légende. */
+  mini?: boolean;
 }
 
-export const MuscleDiagram: React.FC<MuscleDiagramProps> = ({ exerciseName, compact = false }) => {
-  const info = useMemo(() => getExerciseMuscleInfo(exerciseName), [exerciseName]);
+/** Muscles travaillés : ceux du coach s'ils existent, sinon déduits du nom de l'exercice. */
+export function resolveMuscleInfo(exerciseName: string, muscles?: string[]): ExerciseMuscleInfo {
+  const guessed = getExerciseMuscleInfo(exerciseName);
+  const given = Array.from(new Set((muscles || []).filter((m): m is MuscleId => m in MUSCLE_LABELS)));
+  if (given.length === 0) return guessed;
+  // Les muscles secondaires déduits ne sont gardés que si le nom a été reconnu (même muscle principal)
+  // (la déduction par défaut "pectoraux + quadriceps + dos" signifie un nom non reconnu)
+  const isDefaultGuess = guessed.primary.join(',') === 'chest,quads,mid_back';
+  const recognized = !isDefaultGuess && guessed.primary.some((m) => given.includes(m));
+  const secondary = recognized
+    ? [...guessed.primary, ...guessed.secondary].filter((m) => !given.includes(m))
+    : [];
+  return {
+    primary: given,
+    secondary,
+    primaryLabels: given.map((m) => MUSCLE_LABELS[m]),
+    secondaryLabels: secondary.map((m) => MUSCLE_LABELS[m]),
+  };
+}
+
+export const MuscleDiagram: React.FC<MuscleDiagramProps> = ({ exerciseName, muscles, compact = false, mini = false }) => {
+  const musclesKey = (muscles || []).join(',');
+  const info = useMemo(
+    () => resolveMuscleInfo(exerciseName, muscles),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [exerciseName, musclesKey]
+  );
+  const svgSize = mini ? 'w-9 h-16' : compact ? 'w-14 h-24' : 'w-16 h-28';
 
   const fillFor = (muscle: MuscleId) => {
     if (info.primary.includes(muscle)) return '#FFFFFF';
@@ -198,17 +228,22 @@ export const MuscleDiagram: React.FC<MuscleDiagramProps> = ({ exerciseName, comp
 
   return (
     <div
-      className={`rounded-xl bg-black/40 border border-white/[0.07] ${
-        compact ? 'p-3' : 'p-3.5'
-      } flex flex-col sm:flex-row sm:items-center gap-3.5`}
+      className={
+        mini
+          ? 'shrink-0 flex items-center'
+          : `rounded-xl bg-black/40 border border-white/[0.07] ${
+              compact ? 'p-3' : 'p-3.5'
+            } flex flex-col sm:flex-row sm:items-center gap-3.5`
+      }
+      title={mini ? `Muscles : ${info.primaryLabels.join(', ')}` : undefined}
     >
       {/* Front & Back Anatomical Figures */}
-      <div className="flex items-center justify-center gap-3 shrink-0">
+      <div className={`flex items-center justify-center shrink-0 ${mini ? 'gap-0.5' : 'gap-3'}`}>
         {/* FACE (FRONT VIEW) */}
         <div className="flex flex-col items-center gap-1">
           <svg
             viewBox="0 0 120 220"
-            className={compact ? 'w-14 h-24' : 'w-16 h-28'}
+            className={svgSize}
             aria-label="Schéma musculaire vue de face"
           >
             {/* Head & Neck */}
@@ -342,16 +377,16 @@ export const MuscleDiagram: React.FC<MuscleDiagramProps> = ({ exerciseName, comp
               strokeWidth="0.9"
             />
           </svg>
-          <span className="text-[9px] font-mono-num uppercase tracking-wider text-[#878787]">
-            Face
-          </span>
+          {!mini && (
+            <span className="text-[9px] font-mono-num uppercase tracking-wider text-[#878787]">Face</span>
+          )}
         </div>
 
         {/* DOS (BACK VIEW) */}
         <div className="flex flex-col items-center gap-1">
           <svg
             viewBox="0 0 120 220"
-            className={compact ? 'w-14 h-24' : 'w-16 h-28'}
+            className={svgSize}
             aria-label="Schéma musculaire vue de dos"
           >
             {/* Head & Neck */}
@@ -504,13 +539,14 @@ export const MuscleDiagram: React.FC<MuscleDiagramProps> = ({ exerciseName, comp
               strokeWidth="0.9"
             />
           </svg>
-          <span className="text-[9px] font-mono-num uppercase tracking-wider text-[#878787]">
-            Dos
-          </span>
+          {!mini && (
+            <span className="text-[9px] font-mono-num uppercase tracking-wider text-[#878787]">Dos</span>
+          )}
         </div>
       </div>
 
       {/* Targeted Muscles Legend */}
+      {!mini && (
       <div className="flex-1 min-w-0 space-y-2">
         <div className="space-y-1">
           <div className="flex items-center gap-1.5">
@@ -534,6 +570,7 @@ export const MuscleDiagram: React.FC<MuscleDiagramProps> = ({ exerciseName, comp
           </div>
         )}
       </div>
+      )}
     </div>
   );
 };
