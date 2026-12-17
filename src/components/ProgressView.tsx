@@ -16,6 +16,7 @@ import { useLifeTrader } from '../context/LifeTraderContext';
 import { formatFrenchDate, toDateKey } from '../lib/date';
 import type { PhysiqueAnalysis, ProgressPhoto } from '../types';
 import { PerformanceStats } from './PerformanceStats';
+import { apiHeaders } from '../lib/api';
 
 type ProgressSubTab = 'metrics' | 'performance' | 'photos';
 
@@ -166,7 +167,7 @@ export const ProgressView: React.FC = () => {
     try {
       const res = await fetch('/api/analyze-physique', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await apiHeaders(),
         body: JSON.stringify({
           imageBase64: photo.imageData,
           mimeType: 'image/jpeg',

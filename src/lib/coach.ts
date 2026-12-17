@@ -1,4 +1,5 @@
 import { createId } from './date';
+import { apiHeaders } from './api';
 import { MUSCLE_LABELS, getExerciseMuscleInfo, type MuscleId } from '../components/MuscleDiagram';
 import type { GeneratedProgramTemplate, OnboardingInput } from './programGenerator';
 import type { ExerciseMode, ProgramExercise, UserProfile, WorkoutProgram, WorkoutSession } from '../types';
@@ -49,7 +50,7 @@ async function postJSON<T>(url: string, body: unknown): Promise<T> {
   try {
     response = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await apiHeaders(),
       body: JSON.stringify(body),
     });
   } catch {

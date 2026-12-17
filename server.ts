@@ -12,6 +12,7 @@ import {
   type PlannedSession,
   type RecentWorkout,
 } from './server/coach.ts';
+import { requireUser } from './server/auth.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -37,7 +38,7 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  app.post('/api/analyze-meal', async (req, res) => {
+  app.post('/api/analyze-meal', requireUser('meal'), async (req, res) => {
     try {
       if (!ai) {
         res.status(503).json({
@@ -141,7 +142,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/analyze-physique', async (req, res) => {
+  app.post('/api/analyze-physique', requireUser('physique'), async (req, res) => {
     try {
       if (!ai) {
         res.status(503).json({
@@ -321,7 +322,7 @@ async function startServer() {
     });
   };
 
-  app.post('/api/generate-program', async (req, res) => {
+  app.post('/api/generate-program', requireUser('program'), async (req, res) => {
     try {
       const body = (req.body || {}) as {
         profile?: CoachProfile;
@@ -339,7 +340,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/adapt-session', async (req, res) => {
+  app.post('/api/adapt-session', requireUser('adapt'), async (req, res) => {
     try {
       const body = (req.body || {}) as {
         profile?: CoachProfile;

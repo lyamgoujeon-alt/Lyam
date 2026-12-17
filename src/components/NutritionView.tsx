@@ -3,6 +3,7 @@ import { Camera, Plus, Trash2, Utensils, X } from 'lucide-react';
 import { useLifeTrader } from '../context/LifeTraderContext';
 import type { MealType } from '../types';
 import { HydrationCard } from './WellnessCards';
+import { apiHeaders } from '../lib/api';
 
 const MEAL_SECTIONS: Array<{ id: MealType; label: string }> = [
   { id: 'breakfast', label: 'Petit-déjeuner' },
@@ -115,7 +116,7 @@ export const NutritionView: React.FC = () => {
       const { base64, mimeType } = await compressImageToBase64(file);
       const res = await fetch('/api/analyze-meal', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await apiHeaders(),
         body: JSON.stringify({ imageBase64: base64, mimeType }),
       });
       const data = await res.json();
