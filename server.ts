@@ -2,13 +2,12 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GoogleGenAI, Type } from '@google/genai';
-import Anthropic from '@anthropic-ai/sdk';
+import { ApiError, GoogleGenAI, Type } from '@google/genai';
 import {
   CoachUnavailableError,
   adaptSession,
   generateProgram,
-  getClaude,
+  getCoachAI,
   type CoachProfile,
   type PlannedSession,
   type RecentWorkout,
@@ -291,7 +290,7 @@ async function startServer() {
   });
 
   app.get('/api/coach/status', (_req, res) => {
-    res.json({ available: Boolean(getClaude()) });
+    res.json({ available: Boolean(getCoachAI()) });
   });
 
   const coachError = (res: express.Response, error: unknown, label: string) => {
@@ -300,19 +299,21 @@ async function startServer() {
       res.status(503).json({ error: error.message, code: 'coach_unavailable' });
       return;
     }
-    if (error instanceof Anthropic.AuthenticationError) {
-      res.status(503).json({
-        error: 'Clé ANTHROPIC_API_KEY invalide. Vérifie-la dans les Secrets d’AI Studio.',
-        code: 'coach_unavailable',
-      });
-      return;
-    }
-    if (error instanceof Anthropic.RateLimitError) {
-      res.status(429).json({ error: 'Coach IA très sollicité, réessaie dans une minute.' });
-      return;
-    }
-    if (error instanceof Anthropic.APIError) {
-      res.status(502).json({ error: `Erreur du coach IA (${error.status ?? 'réseau'}). Réessaie.` });
+    if (error instanceof ApiError) {
+      if (error.status === 401 || error.status === 403) {
+        res.status(503).json({
+          error: 'Clé GEMINI_API_KEY invalide. Vérifie-la dans les Secrets d’AI Studio.',
+          code: 'coach_unavailable',
+        });
+        return;
+      }
+      if (error.status === 429) {
+        res.status(429).json({
+          error: 'Quota gratuit du coach IA atteint pour le moment, réessaie dans quelques minutes.',
+        });
+        return;
+      }
+      res.status(502).json({ error: `Erreur du coach IA (${error.status}). Réessaie.` });
       return;
     }
     res.status(500).json({

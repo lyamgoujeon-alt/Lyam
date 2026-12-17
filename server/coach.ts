@@ -1,14 +1,16 @@
 /**
- * Coach sportif propulsé par Claude (Anthropic).
+ * Coach sportif propulsé par Gemini (gratuit dans AI Studio, dans la limite du quota).
  *
  * - generateProgram : construit un vrai bloc d'entraînement périodisé (split, volume
- *   par muscle, RIR, surcharge progressive, deload) à partir du profil et de l'historique.
+ *   par muscle, intensité, surcharge progressive, deload) pour un ou plusieurs sports.
+ *   Le programme est ensuite contrôlé côté serveur (nombre de séances, volume, durée,
+ *   matériel) et renvoyé à Gemini pour correction si un critère n'est pas respecté.
  * - adaptSession : quand l'utilisateur ne peut pas faire la séance prévue, propose une
  *   séance alternative compatible avec la raison donnée, en gardant la semaine équilibrée.
  *
- * La clé ANTHROPIC_API_KEY doit être définie dans les Secrets d'AI Studio.
+ * Utilise la même clé GEMINI_API_KEY que l'analyse des repas et des photos.
  */
-import Anthropic from '@anthropic-ai/sdk';
+import { GoogleGenAI } from '@google/genai';
 
 export const MUSCLE_IDS = [
   'chest',
@@ -32,57 +34,86 @@ export type MuscleKey = (typeof MUSCLE_IDS)[number];
 export const EXERCISE_MODES = ['weight', 'bodyweight', 'time', 'distance'] as const;
 export type ExerciseModeKey = (typeof EXERCISE_MODES)[number];
 
-const MODEL = 'claude-opus-5-5';
+const MODEL = 'gemini-4-hydrogen';
 
-let client: Anthropic | null = null;
-export function getClaude(): Anthropic | null {
-  if (!process.env.ANTHROPIC_API_KEY) return null;
-  if (!client) client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+let client: GoogleGenAI | null = null;
+export function getCoachAI(): GoogleGenAI | null {
+  if (!process.env.GEMINI_API_KEY) return null;
+  if (!client) {
+    client = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
   return client;
 }
 
 export class CoachUnavailableError extends Error {}
 
-async function callClaudeJSON<T>(params: {
+/** Gemini n'accepte pas tous les mots-clés JSON Schema : on retire additionalProperties. */
+function toGeminiSchema(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(toGeminiSchema);
+  if (schema && typeof schema === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(schema as Record<string, unknown>)) {
+      if (k === 'additionalProperties') continue;
+      out[k] = toGeminiSchema(v);
+    }
+    return out;
+  }
+  return schema;
+}
+
+function parseJSON<T>(text: string): T {
+  const cleaned = text
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/```\s*$/, '')
+    .trim();
+  return JSON.parse(cleaned) as T;
+}
+
+async function callCoachJSON<T>(params: {
   system: string;
   prompt: string;
   schema: Record<string, unknown>;
-  effort: 'low' | 'medium' | 'high';
+  temperature?: number;
 }): Promise<T> {
-  const claude = getClaude();
-  if (!claude) {
+  const ai = getCoachAI();
+  if (!ai) {
     throw new CoachUnavailableError(
-      'Coach IA non configuré : ajoute ta clé ANTHROPIC_API_KEY dans les Secrets d’AI Studio.'
+      'Coach IA non configuré : la clé GEMINI_API_KEY est absente des Secrets d’AI Studio.'
     );
   }
 
-  const stream = claude.beta.messages.stream({
-    model: MODEL,
-    max_tokens: 32000,
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
-    output_config: {
-      effort: params.effort,
-      format: { type: 'json_schema', schema: params.schema },
-    },
-    system: params.system,
-    messages: [{ role: 'user', content: params.prompt }],
-  });
-  const response = await stream.finalMessage();
-
-  if (response.stop_reason === 'refusal') {
-    throw new Error('Le coach IA a refusé cette demande. Reformule la raison et réessaie.');
+  let lastError: unknown = null;
+  // 2 tentatives : une réponse JSON tronquée ou invalide est simplement redemandée.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await ai.models.generateContent({
+      model: MODEL,
+      contents: params.prompt,
+      config: {
+        systemInstruction: params.system,
+        responseMimeType: 'application/json',
+        responseJsonSchema: toGeminiSchema(params.schema),
+        temperature: params.temperature ?? 0.4,
+        maxOutputTokens: 16384,
+      },
+    });
+    const text = (response.text || '').trim();
+    if (!text) {
+      lastError = new Error('Réponse vide du coach IA.');
+      continue;
+    }
+    try {
+      return parseJSON<T>(text);
+    } catch (err) {
+      lastError = err;
+    }
   }
-  if (response.stop_reason === 'max_tokens') {
-    throw new Error('Réponse du coach IA incomplète. Réessaie.');
-  }
-
-  const text = response.content
-    .map((block) => (block.type === 'text' ? block.text : ''))
-    .join('')
-    .trim();
-  if (!text) throw new Error('Réponse vide du coach IA.');
-  return JSON.parse(text) as T;
+  throw lastError instanceof Error && lastError.message.startsWith('Réponse')
+    ? lastError
+    : new Error('Réponse du coach IA illisible. Réessaie.');
 }
 
 /* ------------------------------------------------------------------ */
@@ -206,7 +237,17 @@ const adaptedSessionSchema = {
 /* Méthodologie partagée                                               */
 /* ------------------------------------------------------------------ */
 
-const COACH_SYSTEM = `Tu es un préparateur physique diplômé, multisport : musculation, calisthenics, course et sports d'endurance, sports collectifs, sports de combat, danse, escalade, mobilité. Tu écris en français, de façon claire et concrète.
+const COACH_SYSTEM = `Tu es un préparateur physique diplômé, multisport : musculation, calisthenics, course et sports d'endurance, sports collectifs, sports de combat, danse, escalade, mobilité. Tu écris en français, de façon claire et concrète, en tutoyant l'athlète.
+
+TA MISSION
+L'athlète veut un VRAI programme qui tient la route, comme celui d'un bon coach : structuré, progressif, cohérent sur la semaine et sur 6 semaines, adapté à SES sports, SON niveau, SON matériel et SES douleurs. Pas une liste d'exercices au hasard, pas un programme générique de magazine.
+Ce qui est interdit :
+- deux fois le même exercice dans une séance, ou des exercices redondants qui font travailler exactement la même chose sans raison ;
+- des séances trop longues (plus de séries que la durée ne le permet) ou bourrées d'isolation au détriment des mouvements de base ;
+- des volumes absurdes (ex : 25 séries de pectoraux pour un débutant) ou un muscle oublié toute la semaine ;
+- du matériel que l'athlète n'a pas ;
+- des consignes vagues ("fais de ton mieux", "selon ton ressenti") : chaque exercice a une cible chiffrée et une règle de progression concrète ;
+- un exercice qui sollicite une zone douloureuse ou exclue.
 
 Musculation — tu construis des programmes fondés sur les données scientifiques actuelles en hypertrophie et en force :
 - Fréquence : chaque groupe musculaire travaillé 2 fois par semaine quand le nombre de séances le permet.
@@ -240,7 +281,22 @@ Règles absolues :
 - Respecte les limitations et douleurs : n'inclus jamais un mouvement qui charge une zone blessée ; propose une alternative sûre et dis-le dans "notes".
 - Charges de départ prudentes et réalistes pour le niveau et le poids de corps ; si l'historique donne des performances, base-toi dessus (charge de travail ≈ 75-85 % du meilleur effort récent sur la même fourchette).
 - Noms d'exercices standards en français (ex : "Développé couché barre", "Rowing barre buste penché", "Squat barre", "Soulevé de terre roumain", "Tirage vertical prise large", "Élévations latérales haltères").
-- Tu n'es pas médecin : en cas de douleur aiguë, recommande de consulter dans "notes" plutôt que d'entraîner la zone.`;
+- Tu n'es pas médecin : en cas de douleur aiguë, recommande de consulter dans "notes" plutôt que d'entraîner la zone.
+
+FORMAT DES CHAMPS (exemples)
+- Musculation : {"name":"Squat barre","mode":"weight","muscles":["quads","glutes"],"sets":4,"reps":"5-7","rir":"2-3","restSeconds":180,"startWeightKg":60,"tempo":"3-1-1-0","notes":"Descends sous la parallèle, dos gainé.","progression":"Quand tu fais 7 reps sur les 4 séries, +5 kg.","alternatives":["Presse à cuisses","Squat goblet haltère"]}
+- Calisthenics (figure) : {"name":"Tuck front lever","mode":"time","muscles":["lats","abs"],"sets":4,"reps":"10-15 s","rir":"RPE 8","restSeconds":120,"startWeightKg":0,...,"progression":"Quand tu tiens 15 s sur les 4 séries, passe en advanced tuck."}
+- Course : {"name":"Footing endurance","mode":"distance","muscles":[],"sets":1,"reps":"6 km","rir":"Z2 · allure conversationnelle",...}
+- Danse : {"name":"Bloc chorégraphie hip-hop","mode":"time","muscles":[],"sets":4,"reps":"3 min","rir":"RPE 7",...}
+"muscles" ne contient que des identifiants de la liste autorisée et peut être vide pour le cardio pur, la danse ou la technique.
+
+AVANT DE RÉPONDRE, VÉRIFIE
+1. Le nombre de séances demandé est respecté, et chaque séance appartient à un sport SUIVI.
+2. Chaque séance tient dans la durée max (séries × ~4-5 min en musculation).
+3. Le volume hebdomadaire par muscle est dans la fourchette du niveau.
+4. Tout le matériel utilisé est disponible ; aucune zone douloureuse n'est sollicitée.
+5. Chaque exercice a une cible chiffrée, une intensité, une consigne et une progression concrète.
+6. L'objectif précis de chaque sport (figure, course, style de danse…) est servi directement par les séances.`;
 
 const GOAL_FR: Record<string, string> = {
   muscle_gain: 'prise de muscle (hypertrophie)',
@@ -456,22 +512,61 @@ ${describeHistory(input.recentWorkouts || [])}
 - Respecte l'objectif précis donné pour chaque sport (ex : figure visée, course visée).
 - Vérifie avant de répondre que le volume de musculation par muscle respecte les fourchettes du niveau (en comptant le travail des autres sports) et que chaque séance tient dans la durée demandée.`;
 
-  const raw = await callClaudeJSON<{
-    splitName?: string;
-    rationale?: string;
-    blockPlan?: string;
-    progressionRule?: string;
-    sessions?: Array<{
-      name?: string;
-      sport?: string;
-      focus?: string;
-      dayLabel?: string;
-      estimatedMinutes?: number;
-      exercises?: RawExercise[];
-    }>;
-  }>({ system: COACH_SYSTEM, prompt, schema: programSchema, effort: 'high' });
+  const raw = await callCoachJSON<RawProgram>({ system: COACH_SYSTEM, prompt, schema: programSchema });
 
   const bodyweightOnly = isBodyweightOnly(equipment);
+  let program = normalizeProgram(raw, bodyweightOnly);
+
+  // Contrôle qualité : si un critère n'est pas respecté, Gemini corrige son programme une fois.
+  const problems = auditProgram(program, profile, sessionsPerWeek, bodyweightOnly);
+  if (problems.length > 0) {
+    try {
+      const fixed = await callCoachJSON<RawProgram>({
+        system: COACH_SYSTEM,
+        prompt: `${prompt}
+
+Voici ta première proposition :
+${JSON.stringify(raw)}
+
+Elle ne respecte pas ces points :
+${problems.map((p) => `- ${p}`).join('\n')}
+
+Renvoie le programme COMPLET corrigé (même format), en gardant ce qui était bon.`,
+        schema: programSchema,
+        temperature: 0.3,
+      });
+      const candidate = normalizeProgram(fixed, bodyweightOnly);
+      if (
+        candidate.sessions.length > 0 &&
+        auditProgram(candidate, profile, sessionsPerWeek, bodyweightOnly).length <= problems.length
+      ) {
+        program = candidate;
+      }
+    } catch (err) {
+      console.warn('Correction du programme impossible, version initiale conservée :', err);
+    }
+  }
+
+  if (program.sessions.length === 0) throw new Error('Le coach IA n’a renvoyé aucune séance.');
+  return { ...program, weeklyVolume: computeWeeklyVolume(program.sessions) };
+}
+
+interface RawProgram {
+  splitName?: string;
+  rationale?: string;
+  blockPlan?: string;
+  progressionRule?: string;
+  sessions?: Array<{
+    name?: string;
+    sport?: string;
+    focus?: string;
+    dayLabel?: string;
+    estimatedMinutes?: number;
+    exercises?: RawExercise[];
+  }>;
+}
+
+export function normalizeProgram(raw: RawProgram, bodyweightOnly: boolean) {
   const sessions = (Array.isArray(raw.sessions) ? raw.sessions : []).slice(0, 7).map((s, idx) => ({
     name: str(s.name, 80, `Séance ${idx + 1}`),
     sport: str(s.sport, 40, 'musculation'),
@@ -483,16 +578,83 @@ ${describeHistory(input.recentWorkouts || [])}
       .map((ex) => normalizeExercise(ex, bodyweightOnly)),
   }));
 
-  if (sessions.length === 0) throw new Error('Le coach IA n’a renvoyé aucune séance.');
-
   return {
     splitName: str(raw.splitName, 60, 'Programme personnalisé'),
     rationale: str(raw.rationale, 600, 'Programme construit selon ton profil.'),
     blockPlan: str(raw.blockPlan, 200),
     progressionRule: str(raw.progressionRule, 300),
     sessions,
-    weeklyVolume: computeWeeklyVolume(sessions),
   };
+}
+
+const VOLUME_RANGE: Record<string, [number, number]> = {
+  beginner: [8, 12],
+  intermediate: [10, 16],
+  advanced: [12, 20],
+};
+const BIG_MUSCLES: MuscleKey[] = ['chest', 'lats', 'mid_back', 'quads', 'glutes', 'hamstrings'];
+
+/** Vérifie les règles mesurables du programme ; renvoie la liste des problèmes en français. */
+export function auditProgram(
+  program: ReturnType<typeof normalizeProgram>,
+  profile: CoachProfile,
+  expectedSessions: number,
+  bodyweightOnly: boolean
+): string[] {
+  const problems: string[] = [];
+  const { sessions } = program;
+  if (sessions.length !== expectedSessions) {
+    problems.push(`Il faut exactement ${expectedSessions} séances (tu en as fait ${sessions.length}).`);
+  }
+
+  const sports = Array.isArray(profile.sports) ? profile.sports : [];
+  const tracked = sports.filter((s) => s.tracked);
+  for (const sp of tracked) {
+    const id = str(sp.id, 40);
+    const count = sessions.filter((s) => s.sport === id).length;
+    const wanted = clampInt(sp.sessionsPerWeek, 1, 7, 1);
+    if (tracked.length > 1 && count === 0) {
+      problems.push(`Le sport suivi "${str(sp.name, 40)}" (id ${id}) n'a aucune séance ; il en faut ${wanted}.`);
+    }
+  }
+
+  const maxMinutes = clampInt(profile.sessionDurationMin, 15, 180, 60);
+  for (const s of sessions) {
+    const isStrength = s.exercises.some((e) => e.mode === 'weight' || e.mode === 'bodyweight');
+    if (s.exercises.length === 0 || (isStrength && s.exercises.length < 3)) {
+      problems.push(`La séance "${s.name}" a trop peu d'exercices.`);
+    }
+    const names = s.exercises.map((e) => e.name.toLowerCase());
+    if (new Set(names).size !== names.length) problems.push(`La séance "${s.name}" contient un exercice en double.`);
+    const strengthSets = s.exercises
+      .filter((e) => e.mode === 'weight' || e.mode === 'bodyweight')
+      .reduce((a, e) => a + e.sets, 0);
+    if (strengthSets * 4 > maxMinutes + 15) {
+      problems.push(
+        `La séance "${s.name}" a ${strengthSets} séries de renforcement : trop pour ${maxMinutes} min (vise au plus ~${Math.floor(maxMinutes / 4)}).`
+      );
+    }
+    if (bodyweightOnly && s.exercises.some((e) => e.startWeightKg > 0)) {
+      problems.push(`La séance "${s.name}" utilise des charges alors que l'athlète n'a que le poids du corps.`);
+    }
+  }
+
+  // Volume musculation : seulement si la musculation est suivie (ou aucun sport renseigné)
+  const strengthTracked =
+    tracked.length === 0 || tracked.some((s) => ['musculation', 'crossfit'].includes(str(s.id, 40)));
+  if (strengthTracked && sessions.length >= 2) {
+    const [min, max] = VOLUME_RANGE[String(profile.level)] || VOLUME_RANGE.intermediate;
+    const strengthOnly = sessions.filter((s) => s.sport === 'musculation' || s.sport === 'crossfit');
+    const volume = computeWeeklyVolume(strengthOnly.length > 0 ? strengthOnly : sessions);
+    const others = tracked.length > 1; // les autres sports apportent du volume : tolérance basse
+    for (const m of BIG_MUSCLES) {
+      if (volume[m] > max + 4) problems.push(`Volume trop élevé sur ${m} : ${volume[m]} séries/semaine (cible ${min}-${max}).`);
+      if (!others && volume[m] < Math.max(4, min - 4)) {
+        problems.push(`Volume trop faible sur ${m} : ${volume[m]} séries/semaine (cible ${min}-${max}).`);
+      }
+    }
+  }
+  return problems;
 }
 
 /* ------------------------------------------------------------------ */
@@ -554,7 +716,7 @@ Consignes :
 - Fatigue : séance allégée (RIR 3-4, volume réduit) ou mobilité/gainage si l'athlète est épuisé.
 - Si la raison laisse penser à une blessure sérieuse, dis-le dans "explanation" et propose une séance très légère qui n'implique pas la zone.`;
 
-  const raw = await callClaudeJSON<{
+  const raw = await callCoachJSON<{
     title?: string;
     sport?: string;
     focus?: string;
@@ -562,7 +724,7 @@ Consignes :
     estimatedMinutes?: number;
     weekAdjustment?: string;
     exercises?: RawExercise[];
-  }>({ system: COACH_SYSTEM, prompt, schema: adaptedSessionSchema, effort: 'medium' });
+  }>({ system: COACH_SYSTEM, prompt, schema: adaptedSessionSchema, temperature: 0.6 });
 
   const equipment = input.reason === 'no_equipment' ? 'Poids du corps' : str(input.profile.equipment, 240);
   const exercises = (Array.isArray(raw.exercises) ? raw.exercises : [])
