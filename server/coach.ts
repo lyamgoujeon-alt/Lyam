@@ -11,7 +11,7 @@
  * Utilise la même clé GEMINI_API_KEY que l'analyse des repas et des photos.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { ApiError, GoogleGenAI, type GenerateContentParameters, type Schema } from '@google/genai';
+import { ApiError, GoogleGenAI, ThinkingLevel, type GenerateContentParameters, type Schema } from '@google/genai';
 
 export const MUSCLE_IDS = [
   'chest',
@@ -53,6 +53,7 @@ const trace = (line: string) => {
   if (store && store.length < 40) store.push(line);
 };
 const CALL_TIMEOUT_MS = 100_000;
+const noThinkingModels = new Set<string>();
 
 let modelCache: { at: number; models: string[]; listError: string | null } | null = null;
 
@@ -115,11 +116,31 @@ export async function generateWithFallback(
     for (let retry = 0; retry < 2; retry++) {
       const callStart = Date.now();
       try {
-        const response = await ai.models.generateContent({
-          ...params,
-          model,
-          config: { ...params.config, httpOptions: { ...params.config?.httpOptions, timeout: CALL_TIMEOUT_MS } },
-        });
+        // Réflexion courte : les modèles récents "réfléchissent" longtemps par défaut,
+        // ce qui rend la génération très lente. Si un modèle refuse ce réglage, on le retire.
+        const useThinking = !noThinkingModels.has(model) && !params.config?.thinkingConfig;
+        const response = await ai.models
+          .generateContent({
+            ...params,
+            model,
+            config: {
+              ...params.config,
+              ...(useThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+              httpOptions: { ...params.config?.httpOptions, timeout: CALL_TIMEOUT_MS },
+            },
+          })
+          .catch(async (error) => {
+            if (useThinking && error instanceof ApiError && error.status === 400 && /think/i.test(error.message)) {
+              noThinkingModels.add(model);
+              trace(`${model} : réglage de réflexion refusé, nouvel essai sans`);
+              return ai.models.generateContent({
+                ...params,
+                model,
+                config: { ...params.config, httpOptions: { ...params.config?.httpOptions, timeout: CALL_TIMEOUT_MS } },
+              });
+            }
+            throw error;
+          });
         trace(`${model} : OK en ${Math.round((Date.now() - callStart) / 1000)} s`);
         return response;
       } catch (error) {

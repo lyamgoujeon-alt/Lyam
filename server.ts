@@ -3,7 +3,7 @@ import express from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ApiError, GoogleGenAI, Type } from '@google/genai';
+import { ApiError, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   CoachUnavailableError,
   adaptSession,
@@ -365,16 +365,26 @@ async function startServer() {
       return;
     }
     // ?ping=1 : petit appel à chaque modèle pour mesurer disponibilité et rapidité
+    // Options de test : &model=… (un seul modèle), &thinking=minimal|low|medium|high|none, &timeout=ms
+    const only = typeof req.query.model === 'string' ? [req.query.model] : models;
+    const thinking = String(req.query.thinking || '').toUpperCase();
+    const timeout = Math.min(170_000, Math.max(5_000, Number(req.query.timeout) || 30_000));
+    const thinkingConfig =
+      thinking === 'NONE'
+        ? { thinkingBudget: 0 }
+        : ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH'].includes(thinking)
+          ? { thinkingLevel: thinking as ThinkingLevel }
+          : undefined;
     const pings = await Promise.all(
-      models.map(async (model) => {
+      only.map(async (model) => {
         const t = Date.now();
         try {
-          await ai.models.generateContent({
+          const r = await ai.models.generateContent({
             model,
             contents: 'Réponds simplement OK.',
-            config: { httpOptions: { timeout: 30_000 } },
+            config: { ...(thinkingConfig ? { thinkingConfig } : {}), httpOptions: { timeout } },
           });
-          return { model, ok: true, ms: Date.now() - t };
+          return { model, ok: true, ms: Date.now() - t, text: (r.text || '').slice(0, 40), usage: r.usageMetadata };
         } catch (error) {
           return {
             model,
