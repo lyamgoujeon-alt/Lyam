@@ -9,6 +9,7 @@ import {
   adaptSession,
   generateProgram,
   generateWithFallback,
+  availableCoachModels,
   getCoachAI,
   type CoachProfile,
   type PlannedSession,
@@ -348,6 +349,17 @@ async function startServer() {
       });
   };
 
+  // Diagnostic : modèles Gemini ouverts à la clé (réservé aux comptes connectés)
+  app.get('/api/coach/models', requireUser(null), async (_req, res) => {
+    const ai = getCoachAI();
+    if (!ai) {
+      res.status(503).json({ error: 'Clé GEMINI_API_KEY absente.' });
+      return;
+    }
+    const { models, listError } = await availableCoachModels(ai);
+    res.json({ models, listError });
+  });
+
   app.get('/api/coach/job/:id', requireUser(null), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const job = coachJobs.get(String(req.params.id));
@@ -390,6 +402,12 @@ async function startServer() {
       if (error.status === 503 || error.status === 500 || error.status === 504) {
         res.status(503).json({
           error: 'Les serveurs Gemini sont surchargés en ce moment (erreur ' + error.status + '). Réessaie dans quelques minutes.',
+        });
+        return;
+      }
+      if (error.status === 404) {
+        res.status(502).json({
+          error: 'Aucun modèle Gemini disponible pour cette clé (erreur 404). Vérifie la clé dans les Secrets d’AI Studio.',
         });
         return;
       }
